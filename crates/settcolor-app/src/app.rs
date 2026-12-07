@@ -671,37 +671,15 @@ impl App {
 
     fn editor(&mut self, ui: &mut egui::Ui, target: ProfileRef) {
         let strings = self.strings;
-        let (name, path) = match target {
-            ProfileRef::Desktop => (strings.desktop.to_string(), String::new()),
-            ProfileRef::Index(index) => {
-                let profile = &self.state.config.profiles[index];
-                (profile.name.clone(), profile.path.clone())
-            }
+        let name = match target {
+            ProfileRef::Desktop => strings.desktop.to_string(),
+            ProfileRef::Index(index) => self.state.config.profiles[index].name.clone(),
         };
 
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.heading(&name);
-        });
-        let hint = match target {
-            ProfileRef::Desktop => strings.desktop_hint.to_string(),
-            ProfileRef::Index(_) => strings.profile_hint.replace("{}", &name),
-        };
-        ui.label(RichText::new(hint).small().color(Color32::GRAY));
+        ui.heading(name.to_uppercase());
+
         if let ProfileRef::Index(index) = target {
-            let missing = !Path::new(&path).exists();
-            ui.horizontal(|ui| {
-                if missing {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                    widgets::paint_icon(ui.painter(), rect, Icon::Warning, theme::GOLD);
-                }
-                ui.label(RichText::new(path.clone()).small().color(if missing {
-                    theme::GOLD
-                } else {
-                    Color32::GRAY
-                }));
-            });
             let mut new_name = self.state.config.profiles[index].name.clone();
             ui.horizontal(|ui| {
                 ui.label(strings.name);
@@ -713,7 +691,7 @@ impl App {
                 }
             });
         }
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         let displays = self.state.displays.clone();
         if displays.is_empty() {
@@ -725,21 +703,41 @@ impl App {
         order.sort_by_key(|&index| !displays[index].display.primary);
         let mut selected = self.selected_monitor.min(displays.len() - 1);
         let selected_label = monitor_label(strings, selected, &displays[selected].display);
-        egui::ComboBox::from_id_salt("monitor_select")
-            .width(200.0)
-            .selected_text(RichText::new(selected_label).size(12.0))
-            .show_ui(ui, |ui| {
-                for &index in &order {
-                    let label = monitor_label(strings, index, &displays[index].display);
-                    if ui.selectable_label(selected == index, label).clicked() {
-                        selected = index;
+        let mut resolution_enabled = match target {
+            ProfileRef::Index(index) => self.state.config.profiles[index].resolution.is_some(),
+            ProfileRef::Desktop => false,
+        };
+
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("monitor_select")
+                .width(200.0)
+                .selected_text(RichText::new(selected_label).size(12.0))
+                .show_ui(ui, |ui| {
+                    for &index in &order {
+                        let label = monitor_label(strings, index, &displays[index].display);
+                        if ui.selectable_label(selected == index, label).clicked() {
+                            selected = index;
+                        }
                     }
+                });
+
+            if let ProfileRef::Index(index) = target {
+                if ui
+                    .checkbox(&mut resolution_enabled, strings.resolution_switch)
+                    .changed()
+                {
+                    let resolution = if resolution_enabled {
+                        Win32Resolution::current_mode(&displays[selected].display.device).ok()
+                    } else {
+                        None
+                    };
+                    self.state.config.profiles[index].resolution = resolution;
+                    let profile = self.state.config.profiles[index].clone();
+                    self.send(Command::UpsertProfile(profile));
                 }
-            });
+            }
+        });
         self.selected_monitor = selected;
-        ui.add_space(2.0);
-        ui.separator();
-        ui.add_space(2.0);
 
         let display_state = displays[selected].clone();
         let display = &display_state.display;
@@ -747,183 +745,158 @@ impl App {
         let current = display_state.current.clone();
         let modes = self.mode_cache(&device);
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add_space(4.0);
-                for attr in ALL_ATTRS {
-                    let Some(range) = display.caps.range(attr) else {
-                        continue;
-                    };
-                    let fallback = match target {
-                        ProfileRef::Desktop => self
-                            .state
+        if let ProfileRef::Index(index) = target {
+            if let Some(current_mode) = self.state.config.profiles[index].resolution {
+                let mut selected_mode = current_mode;
+                egui::ComboBox::from_id_salt("resolution")
+                    .width(170.0)
+                    .selected_text(format!(
+                        "{}x{} @ {} Hz",
+                        selected_mode.width, selected_mode.height, selected_mode.refresh
+                    ))
+                    .show_ui(ui, |ui| {
+                        for mode in &modes {
+                            let label =
+                                format!("{}x{} @ {} Hz", mode.width, mode.height, mode.refresh);
+                            if ui.selectable_label(*mode == selected_mode, label).clicked() {
+                                selected_mode = *mode;
+                            }
+                        }
+                    });
+                if selected_mode != current_mode {
+                    self.state.config.profiles[index].resolution = Some(selected_mode);
+                    let profile = self.state.config.profiles[index].clone();
+                    self.send(Command::UpsertProfile(profile));
+                }
+            }
+        }
+
+        ui.add_space(2.0);
+        ui.separator();
+        ui.add_space(2.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+
+        for attr in ALL_ATTRS {
+            let Some(range) = display.caps.range(attr) else {
+                continue;
+            };
+            let fallback = match target {
+                ProfileRef::Desktop => self
+                    .state
+                    .config
+                    .desktop
+                    .colors
+                    .get(&device)
+                    .and_then(|values| values.get(&attr))
+                    .copied()
+                    .or_else(|| current.get(&attr).copied())
+                    .unwrap_or(range.default),
+                ProfileRef::Index(index) => self
+                    .state
+                    .config
+                    .profiles
+                    .get(index)
+                    .and_then(|p| p.colors.get(&device))
+                    .and_then(|v| v.get(&attr))
+                    .copied()
+                    .or_else(|| {
+                        self.state
                             .config
                             .desktop
                             .colors
                             .get(&device)
-                            .and_then(|values| values.get(&attr))
-                            .copied()
-                            .or_else(|| current.get(&attr).copied())
-                            .unwrap_or(range.default),
-                        ProfileRef::Index(index) => self
-                            .state
-                            .config
-                            .profiles
-                            .get(index)
-                            .and_then(|p| p.colors.get(&device))
                             .and_then(|v| v.get(&attr))
                             .copied()
-                            .or_else(|| {
-                                self.state
-                                    .config
-                                    .desktop
-                                    .colors
-                                    .get(&device)
-                                    .and_then(|v| v.get(&attr))
-                                    .copied()
-                            })
-                            .or_else(|| current.get(&attr).copied())
-                            .unwrap_or(range.default),
-                    };
-                    let mut value = fallback;
-                    let mut changed_value = None;
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [70.0, 18.0],
-                            egui::Label::new(i18n::attr_name(strings, attr)),
-                        );
-                        let slider_changed = ui
-                            .scope(|ui| {
-                                ui.spacing_mut().interact_size.y = 14.0;
-                                ui.add(
-                                    egui::Slider::new(&mut value, range.min..=range.max)
-                                        .step_by(range.step.max(1) as f64)
-                                        .show_value(false),
-                                )
-                            })
-                            .inner
-                            .changed();
-                        if slider_changed {
-                            changed_value = Some(value);
-                        }
+                    })
+                    .or_else(|| current.get(&attr).copied())
+                    .unwrap_or(range.default),
+            };
+            let mut value = fallback;
+            let mut changed_value = None;
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [70.0, 18.0],
+                    egui::Label::new(i18n::attr_name(strings, attr)),
+                );
+                let slider_changed = ui
+                    .scope(|ui| {
+                        ui.spacing_mut().interact_size.y = 14.0;
+                        ui.add(
+                            egui::Slider::new(&mut value, range.min..=range.max)
+                                .step_by(range.step.max(1) as f64)
+                                .show_value(false),
+                        )
+                    })
+                    .inner
+                    .changed();
+                if slider_changed {
+                    changed_value = Some(value);
+                }
 
-                        let mut drag_value = value;
-                        let drag_response = ui
-                            .allocate_ui_with_layout(
-                                egui::vec2(42.0, 18.0),
-                                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                                |ui| {
-                                    ui.spacing_mut().interact_size.x = 42.0;
-                                    ui.add(
-                                        egui::DragValue::new(&mut drag_value)
-                                            .range(range.min..=range.max)
-                                            .speed(range.step.max(1) as f64),
-                                    )
-                                },
+                let mut drag_value = value;
+                let drag_response = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(42.0, 18.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            ui.spacing_mut().interact_size.x = 42.0;
+                            ui.add(
+                                egui::DragValue::new(&mut drag_value)
+                                    .range(range.min..=range.max)
+                                    .speed(range.step.max(1) as f64),
                             )
-                            .inner;
-                        if drag_response.changed() {
-                            value = drag_value;
-                            changed_value = Some(value);
-                        }
+                        },
+                    )
+                    .inner;
+                if drag_response.changed() {
+                    value = drag_value;
+                    changed_value = Some(value);
+                }
 
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(30.0, 16.0),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{}%",
-                                        settcolor_core::model::percent(value, &range)
-                                    ))
-                                    .small()
-                                    .color(Color32::GRAY),
-                                );
-                            },
+                ui.allocate_ui_with_layout(
+                    egui::vec2(30.0, 16.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}%",
+                                settcolor_core::model::percent(value, &range)
+                            ))
+                            .small()
+                            .color(Color32::GRAY),
                         );
+                    },
+                );
 
-                        let gap = (ui.available_width() - 54.0).max(0.0);
-                        ui.add_space(gap);
-                        let default_button =
-                            egui::Button::new(RichText::new(strings.default_value).size(11.0));
-                        if ui.add_sized([50.0, 18.0], default_button).clicked() {
-                            changed_value = Some(range.default);
-                        }
-                    });
-                    if let Some(new_value) = changed_value {
-                        self.set_local_color(target, &device, attr, new_value);
-                        self.send(Command::SetColor {
-                            profile: match target {
-                                ProfileRef::Desktop => ProfileRef::Desktop,
-                                ProfileRef::Index(index) => ProfileRef::Index(index),
-                            },
-                            device: device.clone(),
-                            attr,
-                            value: new_value,
-                        });
-                    }
-                }
-
-                if let ProfileRef::Index(index) = target {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    let mut enabled = self.state.config.profiles[index].resolution.is_some();
-                    if ui
-                        .checkbox(&mut enabled, strings.resolution_switch)
-                        .changed()
-                    {
-                        let resolution = if enabled {
-                            Win32Resolution::current_mode(&device).ok()
-                        } else {
-                            None
-                        };
-                        self.state.config.profiles[index].resolution = resolution;
-                        let profile = self.state.config.profiles[index].clone();
-                        self.send(Command::UpsertProfile(profile));
-                    }
-                    if enabled {
-                        if let Some(current_mode) = self.state.config.profiles[index].resolution {
-                            let mut selected_mode = current_mode;
-                            egui::ComboBox::from_id_salt("resolution")
-                                .selected_text(format!(
-                                    "{}x{} @ {} Hz",
-                                    selected_mode.width,
-                                    selected_mode.height,
-                                    selected_mode.refresh
-                                ))
-                                .show_ui(ui, |ui| {
-                                    for mode in &modes {
-                                        let label = format!(
-                                            "{}x{} @ {} Hz",
-                                            mode.width, mode.height, mode.refresh
-                                        );
-                                        if ui
-                                            .selectable_label(*mode == selected_mode, label)
-                                            .clicked()
-                                        {
-                                            selected_mode = *mode;
-                                        }
-                                    }
-                                });
-                            if selected_mode != current_mode {
-                                self.state.config.profiles[index].resolution = Some(selected_mode);
-                                let profile = self.state.config.profiles[index].clone();
-                                self.send(Command::UpsertProfile(profile));
-                            }
-                        }
-                    }
-                }
-
-                if !self.state.warnings.is_empty() {
-                    ui.add_space(10.0);
-                    ui.separator();
-                    for warning in &self.state.warnings {
-                        ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
-                    }
+                let gap = (ui.available_width() - 54.0).max(0.0);
+                ui.add_space(gap);
+                let default_button =
+                    egui::Button::new(RichText::new(strings.default_value).size(11.0));
+                if ui.add_sized([50.0, 18.0], default_button).clicked() {
+                    changed_value = Some(range.default);
                 }
             });
+            if let Some(new_value) = changed_value {
+                self.set_local_color(target, &device, attr, new_value);
+                self.send(Command::SetColor {
+                    profile: match target {
+                        ProfileRef::Desktop => ProfileRef::Desktop,
+                        ProfileRef::Index(index) => ProfileRef::Index(index),
+                    },
+                    device: device.clone(),
+                    attr,
+                    value: new_value,
+                });
+            }
+        }
+
+        if !self.state.warnings.is_empty() {
+            ui.add_space(8.0);
+            ui.separator();
+            for warning in &self.state.warnings {
+                ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
+            }
+        }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {

@@ -3,8 +3,6 @@ use settcolor_core::config::Language;
 pub struct Strings {
     pub general: &'static str,
     pub desktop: &'static str,
-    pub desktop_hint: &'static str,
-    pub profile_hint: &'static str,
     pub profiles: &'static str,
     pub add_app: &'static str,
     pub processes: &'static str,
@@ -56,8 +54,6 @@ pub struct Strings {
 static PT: Strings = Strings {
     general: "Geral",
     desktop: "Desktop",
-    desktop_hint: "Aplicado quando nenhum jogo está em foco.",
-    profile_hint: "Aplicado quando \"{}\" está em foco.",
     profiles: "Perfis",
     add_app: "Adicionar app",
     processes: "Processos",
@@ -109,8 +105,6 @@ static PT: Strings = Strings {
 static EN: Strings = Strings {
     general: "General",
     desktop: "Desktop",
-    desktop_hint: "Applied when no game is focused.",
-    profile_hint: "Applied when \"{}\" is focused.",
     profiles: "Profiles",
     add_app: "Add app",
     processes: "Processes",
