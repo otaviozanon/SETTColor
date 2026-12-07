@@ -134,10 +134,11 @@ trait ColorBackend: Send {
     fn displays(&mut self) -> Result<Vec<Display>>;
     fn get(&mut self, display: &str) -> Result<ColorValues>;
     fn set(&mut self, display: &str, values: &ColorValues) -> Result<()>;
-    fn set_resolution(&mut self, display: &str, mode: &DisplayMode) -> Result<()>;
-    fn current_mode(&mut self, display: &str) -> Result<DisplayMode>;
 }
 ```
+
+Resolução é responsabilidade do Windows, não do vendor: módulo `resolution.rs` compartilhado
+(`EnumDisplaySettingsExW`, `ChangeDisplaySettingsExW`), usado pelo worker.
 
 `Display`:
 
