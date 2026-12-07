@@ -684,7 +684,7 @@ impl App {
         let mut selected = self.selected_monitor.min(displays.len() - 1);
         let selected_label = monitor_label(strings, selected, &displays[selected].display);
         egui::ComboBox::from_id_salt("monitor_select")
-            .width(220.0)
+            .width(200.0)
             .selected_text(RichText::new(selected_label).size(12.0))
             .show_ui(ui, |ui| {
                 for &index in &order {
@@ -708,6 +708,7 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(4.0);
                 for attr in ALL_ATTRS {
                     let Some(range) = display.caps.range(attr) else {
@@ -748,7 +749,7 @@ impl App {
                     let mut changed_value = None;
                     ui.horizontal(|ui| {
                         ui.add_sized(
-                            [76.0, 18.0],
+                            [70.0, 18.0],
                             egui::Label::new(i18n::attr_name(strings, attr)),
                         );
                         let slider_changed = ui
@@ -769,10 +770,10 @@ impl App {
                         let mut drag_value = value;
                         let drag_response = ui
                             .allocate_ui_with_layout(
-                                egui::vec2(46.0, 18.0),
+                                egui::vec2(42.0, 18.0),
                                 egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                                 |ui| {
-                                    ui.spacing_mut().interact_size.x = 46.0;
+                                    ui.spacing_mut().interact_size.x = 42.0;
                                     ui.add(
                                         egui::DragValue::new(&mut drag_value)
                                             .range(range.min..=range.max)
@@ -787,7 +788,7 @@ impl App {
                         }
 
                         ui.allocate_ui_with_layout(
-                            egui::vec2(34.0, 16.0),
+                            egui::vec2(30.0, 16.0),
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 ui.label(
@@ -801,11 +802,11 @@ impl App {
                             },
                         );
 
-                        let gap = (ui.available_width() - 52.0).max(0.0);
+                        let gap = (ui.available_width() - 54.0).max(0.0);
                         ui.add_space(gap);
                         let default_button =
                             egui::Button::new(RichText::new(strings.default_value).size(11.0));
-                        if ui.add_sized([52.0, 18.0], default_button).clicked() {
+                        if ui.add_sized([50.0, 18.0], default_button).clicked() {
                             changed_value = Some(range.default);
                         }
                     });

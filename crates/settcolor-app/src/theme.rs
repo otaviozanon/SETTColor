@@ -53,7 +53,7 @@ pub fn install(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(8.0, 5.0);
     style.spacing.button_padding = egui::vec2(9.0, 4.0);
     style.spacing.interact_size = egui::vec2(24.0, 22.0);
-    style.spacing.slider_width = 150.0;
+    style.spacing.slider_width = 140.0;
     style.spacing.slider_rail_height = 4.0;
     style.spacing.indent = 14.0;
     style.spacing.combo_width = 120.0;
