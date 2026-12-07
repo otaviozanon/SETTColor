@@ -337,8 +337,16 @@ impl App {
             .exact_width(240.0)
             .resizable(false)
             .show_separator_line(false)
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
+                    left: 8,
+                    right: 14,
+                    top: 8,
+                    bottom: 8,
+                }),
+            )
             .show(ctx, |ui| {
-                ui.add_space(8.0);
+                ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(strings.app_title).font(theme::semibold(20.0)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -401,6 +409,7 @@ impl App {
                             .color(Color32::GRAY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(2.0);
                         if widgets::icon_only_button(
                             ui,
                             Icon::Plus,
@@ -527,8 +536,8 @@ impl App {
                 });
                 let rect = ui.max_rect();
                 ui.painter().vline(
-                    rect.right() - 0.5,
-                    rect.y_range(),
+                    rect.right() + 13.5,
+                    ui.clip_rect().y_range(),
                     egui::Stroke::new(1.0_f32, Color32::BLACK),
                 );
             });
@@ -717,32 +726,47 @@ impl App {
                             .unwrap_or(range.default),
                     };
                     let mut value = fallback;
+                    let mut changed_value = None;
                     ui.horizontal(|ui| {
                         ui.add_sized(
                             [80.0, 18.0],
                             egui::Label::new(i18n::attr_name(strings, attr)),
                         );
-                        let response = ui
+                        let slider_changed = ui
                             .scope(|ui| {
                                 ui.spacing_mut().interact_size.y = 16.0;
                                 ui.add(
                                     egui::Slider::new(&mut value, range.min..=range.max)
-                                        .step_by(range.step.max(1) as f64),
+                                        .step_by(range.step.max(1) as f64)
+                                        .show_value(false),
                                 )
                             })
-                            .inner;
-                        if response.changed() {
-                            self.set_local_color(target, &device, attr, value);
-                            self.send(Command::SetColor {
-                                profile: match target {
-                                    ProfileRef::Desktop => ProfileRef::Desktop,
-                                    ProfileRef::Index(index) => ProfileRef::Index(index),
-                                },
-                                device: device.clone(),
-                                attr,
-                                value,
-                            });
+                            .inner
+                            .changed();
+                        if slider_changed {
+                            changed_value = Some(value);
                         }
+
+                        let mut drag_value = value;
+                        let drag_response = ui
+                            .allocate_ui_with_layout(
+                                egui::vec2(50.0, 18.0),
+                                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                                |ui| {
+                                    ui.spacing_mut().interact_size.x = 50.0;
+                                    ui.add(
+                                        egui::DragValue::new(&mut drag_value)
+                                            .range(range.min..=range.max)
+                                            .speed(range.step.max(1) as f64),
+                                    )
+                                },
+                            )
+                            .inner;
+                        if drag_response.changed() {
+                            value = drag_value;
+                            changed_value = Some(value);
+                        }
+
                         ui.allocate_ui_with_layout(
                             egui::vec2(38.0, 16.0),
                             egui::Layout::right_to_left(egui::Align::Center),
@@ -757,21 +781,27 @@ impl App {
                                 );
                             },
                         );
+
+                        let gap = (ui.available_width() - 54.0).max(0.0);
+                        ui.add_space(gap);
                         let default_button =
                             egui::Button::new(RichText::new(strings.default_value).size(11.0));
                         if ui.add_sized([54.0, 18.0], default_button).clicked() {
-                            self.set_local_color(target, &device, attr, range.default);
-                            self.send(Command::SetColor {
-                                profile: match target {
-                                    ProfileRef::Desktop => ProfileRef::Desktop,
-                                    ProfileRef::Index(index) => ProfileRef::Index(index),
-                                },
-                                device: device.clone(),
-                                attr,
-                                value: range.default,
-                            });
+                            changed_value = Some(range.default);
                         }
                     });
+                    if let Some(new_value) = changed_value {
+                        self.set_local_color(target, &device, attr, new_value);
+                        self.send(Command::SetColor {
+                            profile: match target {
+                                ProfileRef::Desktop => ProfileRef::Desktop,
+                                ProfileRef::Index(index) => ProfileRef::Index(index),
+                            },
+                            device: device.clone(),
+                            attr,
+                            value: new_value,
+                        });
+                    }
                 }
 
                 if let ProfileRef::Index(index) = target {
