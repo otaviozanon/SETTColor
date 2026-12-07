@@ -48,7 +48,7 @@ Amd  \\.\DISPLAY1  SPRO24  primary=true ...
 - **Perfis**: escolha o `.exe` (ou um processo em execução). Cada perfil tem valores por monitor.
 - **Saturação/Brilho/Contraste/Matiz**: só aparecem os atributos suportados pela GPU. O botão **Padrão** volta ao valor do driver.
 - **Resolução**: opcional por perfil; aplica no monitor da janela do jogo e restaura ao sair.
-- **Boost** (`Ctrl+Alt+V`): força o perfil Desktop. Ao focar um perfil novamente, o boost reativa.
+- **Perfis ON/OFF** (`Ctrl+Alt+V`): quando OFF, mantém o perfil Desktop aplicado até você focar um jogo novamente. O status aparece ao lado da GPU.
 - **Bandeja**: fechar a janela esconde; sair só pelo menu da bandeja.
 - **Autostart**: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, sem admin.
 - **Importar vibranceGUI**: lê `%APPDATA%\vibranceGUI\vibranceGUI.ini` + `applicationData.xml`, converte os níveis preservando o neutro e pede confirmação.
