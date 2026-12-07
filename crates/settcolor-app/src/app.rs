@@ -708,9 +708,34 @@ impl App {
             ProfileRef::Desktop => false,
         };
 
+        let selected_device = displays[selected].display.device.clone();
+        let modes = self.mode_cache(&selected_device);
+
+        if let ProfileRef::Index(index) = target {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 20.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    if ui
+                        .checkbox(&mut resolution_enabled, strings.resolution_switch)
+                        .changed()
+                    {
+                        let resolution = if resolution_enabled {
+                            Win32Resolution::current_mode(&selected_device).ok()
+                        } else {
+                            None
+                        };
+                        self.state.config.profiles[index].resolution = resolution;
+                        let profile = self.state.config.profiles[index].clone();
+                        self.send(Command::UpsertProfile(profile));
+                    }
+                },
+            );
+        }
+
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("monitor_select")
-                .width(200.0)
+                .width(170.0)
                 .selected_text(RichText::new(selected_label).size(12.0))
                 .show_ui(ui, |ui| {
                     for &index in &order {
@@ -722,18 +747,28 @@ impl App {
                 });
 
             if let ProfileRef::Index(index) = target {
-                if ui
-                    .checkbox(&mut resolution_enabled, strings.resolution_switch)
-                    .changed()
-                {
-                    let resolution = if resolution_enabled {
-                        Win32Resolution::current_mode(&displays[selected].display.device).ok()
-                    } else {
-                        None
-                    };
-                    self.state.config.profiles[index].resolution = resolution;
-                    let profile = self.state.config.profiles[index].clone();
-                    self.send(Command::UpsertProfile(profile));
+                if let Some(current_mode) = self.state.config.profiles[index].resolution {
+                    let mut selected_mode = current_mode;
+                    egui::ComboBox::from_id_salt("resolution")
+                        .width(140.0)
+                        .selected_text(format!(
+                            "{}x{} @ {} Hz",
+                            selected_mode.width, selected_mode.height, selected_mode.refresh
+                        ))
+                        .show_ui(ui, |ui| {
+                            for mode in &modes {
+                                let label =
+                                    format!("{}x{} @ {} Hz", mode.width, mode.height, mode.refresh);
+                                if ui.selectable_label(*mode == selected_mode, label).clicked() {
+                                    selected_mode = *mode;
+                                }
+                            }
+                        });
+                    if selected_mode != current_mode {
+                        self.state.config.profiles[index].resolution = Some(selected_mode);
+                        let profile = self.state.config.profiles[index].clone();
+                        self.send(Command::UpsertProfile(profile));
+                    }
                 }
             }
         });
@@ -743,33 +778,6 @@ impl App {
         let display = &display_state.display;
         let device = display.device.clone();
         let current = display_state.current.clone();
-        let modes = self.mode_cache(&device);
-
-        if let ProfileRef::Index(index) = target {
-            if let Some(current_mode) = self.state.config.profiles[index].resolution {
-                let mut selected_mode = current_mode;
-                egui::ComboBox::from_id_salt("resolution")
-                    .width(170.0)
-                    .selected_text(format!(
-                        "{}x{} @ {} Hz",
-                        selected_mode.width, selected_mode.height, selected_mode.refresh
-                    ))
-                    .show_ui(ui, |ui| {
-                        for mode in &modes {
-                            let label =
-                                format!("{}x{} @ {} Hz", mode.width, mode.height, mode.refresh);
-                            if ui.selectable_label(*mode == selected_mode, label).clicked() {
-                                selected_mode = *mode;
-                            }
-                        }
-                    });
-                if selected_mode != current_mode {
-                    self.state.config.profiles[index].resolution = Some(selected_mode);
-                    let profile = self.state.config.profiles[index].clone();
-                    self.send(Command::UpsertProfile(profile));
-                }
-            }
-        }
 
         ui.add_space(2.0);
         ui.separator();
