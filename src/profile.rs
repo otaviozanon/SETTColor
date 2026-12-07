@@ -3,8 +3,6 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Default)]
 pub struct Foreground {
-    #[allow(dead_code)]
-    pub pid: u32,
     pub path: Option<String>,
     pub exe: Option<String>,
     pub device: Option<String>,
@@ -75,7 +73,6 @@ mod tests {
             profile("Right", r"C:\games\cs2.exe", "cs2"),
         ];
         let fg = Foreground {
-            pid: 1,
             path: Some(r"C:\Games\CS2.EXE".into()),
             exe: Some("CS2".into()),
             device: None,
@@ -87,7 +84,6 @@ mod tests {
     fn falls_back_to_exe_name() {
         let profiles = vec![profile("CS2", r"C:\games\cs2.exe", "cs2")];
         let fg = Foreground {
-            pid: 1,
             path: Some(r"D:\steam\cs2.exe".into()),
             exe: Some("cs2".into()),
             device: None,
@@ -99,7 +95,6 @@ mod tests {
     fn ignores_self_and_non_matches() {
         let profiles = vec![profile("Self", r"C:\apps\settcolor.exe", "settcolor")];
         let fg = Foreground {
-            pid: 1,
             path: Some(r"C:\apps\settcolor.exe".into()),
             exe: Some("settcolor".into()),
             device: None,
@@ -114,7 +109,6 @@ mod tests {
             profile("Second", r"C:\b\game.exe", "game"),
         ];
         let fg = Foreground {
-            pid: 1,
             path: Some(r"C:\x\game.exe".into()),
             exe: Some("game".into()),
             device: None,

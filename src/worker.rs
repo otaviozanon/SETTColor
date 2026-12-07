@@ -15,11 +15,9 @@ pub enum ProfileRef {
     Index(usize),
 }
 
-#[allow(dead_code)]
 pub enum Command {
     Foreground(Foreground),
     ToggleBoost,
-    SetBoost(bool),
     SetColor {
         profile: ProfileRef,
         device: String,
@@ -34,9 +32,7 @@ pub enum Command {
     },
     SetAutostart(bool),
     SetLanguage(crate::config::Language),
-    SetGpu(crate::config::GpuChoice),
     ReplaceConfig(Box<Config>),
-    RescanDisplays,
     HotkeyStatus(bool),
     SetHotkeys {
         toggle: String,
@@ -52,10 +48,11 @@ pub struct DisplayState {
     pub current: ColorValues,
 }
 
-#[allow(dead_code)]
 pub struct AppState {
     pub displays: Vec<DisplayState>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub active_profile: Option<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub active_index: Option<usize>,
     pub boost: bool,
     pub hotkey_ok: bool,
@@ -123,10 +120,6 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
                 self.boost = !self.boost;
                 self.reapply();
             }
-            Command::SetBoost(on) => {
-                self.boost = on;
-                self.reapply();
-            }
             Command::SetColor {
                 profile,
                 device,
@@ -152,33 +145,11 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
                 self.config.language = language;
                 self.dirty = true;
             }
-            Command::SetGpu(gpu) => {
-                self.config.gpu = gpu;
-                self.dirty = true;
-            }
             Command::ReplaceConfig(config) => {
                 self.config = *config;
                 self.seed_missing_desktop();
                 self.reapply();
                 self.dirty = true;
-            }
-            Command::RescanDisplays => {
-                if let Ok(displays) = self.backend.displays() {
-                    self.displays = displays;
-                    let missing: Vec<String> = self
-                        .displays
-                        .iter()
-                        .filter(|d| !self.current.contains_key(&d.device))
-                        .map(|d| d.device.clone())
-                        .collect();
-                    for device in missing {
-                        let values = self.backend.get(&device).unwrap_or_default();
-                        self.current.insert(device, values);
-                    }
-                    self.seed_missing_desktop();
-                    self.reapply();
-                    self.dirty = true;
-                }
             }
             Command::HotkeyStatus(ok) => {
                 self.hotkey_ok = ok;
@@ -593,7 +564,6 @@ mod tests {
 
     fn fg(path: &str, exe: &str) -> Foreground {
         Foreground {
-            pid: 1,
             path: Some(path.into()),
             exe: Some(exe.into()),
             device: Some(D1.into()),

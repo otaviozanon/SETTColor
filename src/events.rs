@@ -178,12 +178,7 @@ unsafe fn foreground_from_window(hwnd: HWND) -> Foreground {
         .as_deref()
         .and_then(|p| std::path::Path::new(p).file_stem())
         .map(|s| s.to_string_lossy().to_lowercase());
-    Foreground {
-        pid,
-        path,
-        exe,
-        device,
-    }
+    Foreground { path, exe, device }
 }
 
 #[cfg(test)]
