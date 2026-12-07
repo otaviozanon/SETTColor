@@ -9,8 +9,8 @@ path = "src/main.rs"
 
 [dependencies]
 settcolor-core = { path = "../settcolor-core" }
-eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
-egui = "0.31"
+eframe = { version = "0.31", default-features = false, features = ["glow", "accesskit"] }
+egui = { version = "0.31", default-features = false }
 rfd = "0.15"
 raw-window-handle = "0.6"
 winreg = "0.55"

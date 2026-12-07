@@ -1020,17 +1020,40 @@ impl App {
             HotkeySlot::Toggle => self.state.config.hotkey.clone(),
             HotkeySlot::Cycle => self.state.config.cycle_hotkey.clone(),
         };
+        let has_value = !value.is_empty();
+        let display = if self.capturing_hotkey == Some(slot) {
+            strings.press_keys.to_string()
+        } else if has_value {
+            value
+        } else {
+            strings.no_shortcut.to_string()
+        };
         ui.horizontal(|ui| {
             ui.label(label);
-            let text = if self.capturing_hotkey == Some(slot) {
-                strings.press_keys.to_string()
-            } else {
-                value
-            };
-            let button =
-                egui::Button::new(RichText::new(text).size(12.0)).min_size(egui::vec2(120.0, 22.0));
+            let button = egui::Button::new(RichText::new(display).size(12.0))
+                .min_size(egui::vec2(110.0, 22.0));
             if ui.add(button).clicked() {
                 self.capturing_hotkey = Some(slot);
+            }
+            if has_value
+                && widgets::icon_only_button(
+                    ui,
+                    Icon::Trash,
+                    strings.remove,
+                    theme::DANGER,
+                    theme::DANGER_HOVER,
+                )
+            {
+                self.capturing_hotkey = None;
+                match slot {
+                    HotkeySlot::Toggle => self.state.config.hotkey.clear(),
+                    HotkeySlot::Cycle => self.state.config.cycle_hotkey.clear(),
+                }
+                self.hotkeys_changed = true;
+                self.send(Command::SetHotkeys {
+                    toggle: self.state.config.hotkey.clone(),
+                    cycle: self.state.config.cycle_hotkey.clone(),
+                });
             }
         });
     }

@@ -75,6 +75,8 @@ pub fn spawn(tx: Sender<SystemEvent>, toggle: &str, cycle: &str) -> std::io::Res
     let _ = SENDER.set(tx.clone());
     let toggle_hotkey = parse_hotkey(toggle);
     let cycle_hotkey = parse_hotkey(cycle);
+    let toggle_disabled = toggle.trim().is_empty();
+    let cycle_disabled = cycle.trim().is_empty();
     std::thread::Builder::new()
         .name("settcolor-events".into())
         .spawn(move || unsafe {
@@ -91,12 +93,14 @@ pub fn spawn(tx: Sender<SystemEvent>, toggle: &str, cycle: &str) -> std::io::Res
                 WINEVENT_OUTOFCONTEXT,
             );
 
-            let toggle_ok = toggle_hotkey
-                .map(|(mods, key)| RegisterHotKey(None, 1, mods, key).is_ok())
-                .unwrap_or(false);
-            let cycle_ok = cycle_hotkey
-                .map(|(mods, key)| RegisterHotKey(None, 2, mods, key).is_ok())
-                .unwrap_or(false);
+            let toggle_ok = toggle_disabled
+                || toggle_hotkey
+                    .map(|(mods, key)| RegisterHotKey(None, 1, mods, key).is_ok())
+                    .unwrap_or(false);
+            let cycle_ok = cycle_disabled
+                || cycle_hotkey
+                    .map(|(mods, key)| RegisterHotKey(None, 2, mods, key).is_ok())
+                    .unwrap_or(false);
             let _ = tx.send(SystemEvent::HotkeyStatus(toggle_ok && cycle_ok));
 
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -179,5 +183,21 @@ unsafe fn foreground_from_window(hwnd: HWND) -> Foreground {
         path,
         exe,
         device,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_hotkey_is_disabled() {
+        assert!(parse_hotkey("").is_none());
+    }
+
+    #[test]
+    fn function_key_without_modifier_is_allowed() {
+        assert!(parse_hotkey("F8").is_some());
+        assert!(parse_hotkey("Ctrl+Alt+V").is_some());
     }
 }
