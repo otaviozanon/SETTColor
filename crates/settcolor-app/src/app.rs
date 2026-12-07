@@ -543,6 +543,9 @@ impl App {
                     });
                 });
                 let list_height = ui.available_height().max(80.0);
+                // Reserve a strip for a thinner scrollbar so it never covers the trash button.
+                ui.style_mut().spacing.scroll.floating_allocated_width = 12.0;
+                ui.style_mut().spacing.scroll.bar_width = 6.0;
                 egui::ScrollArea::vertical()
                     .id_salt("profiles")
                     .max_height(list_height)
@@ -1201,6 +1204,8 @@ impl App {
         egui::Window::new(strings.remove)
             .open(&mut open)
             .resizable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .fixed_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.label(strings.remove_question);
                 if !profile_name.is_empty() {
