@@ -2490,29 +2490,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "settcolor-app"
+name = "settcolor"
 version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",
- "raw-window-handle",
- "rfd",
- "settcolor-core",
- "tempfile",
- "windows 0.62.2",
- "winreg",
-]
-
-[[package]]
-name = "settcolor-core"
-version = "0.1.0"
-dependencies = [
  "libloading 0.9.1",
  "quick-xml 0.38.4",
+ "raw-window-handle",
+ "rfd",
  "serde",
  "serde_json",
  "tempfile",
  "windows 0.62.2",
+ "winreg",
 ]
 
 [[package]]

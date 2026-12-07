@@ -47,6 +47,7 @@ pub struct OldApp {
 
 pub struct ImportResult {
     pub config: Config,
+    #[allow(dead_code)]
     pub scale: OldScale,
     pub notice: String,
 }

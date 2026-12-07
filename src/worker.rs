@@ -15,6 +15,7 @@ pub enum ProfileRef {
     Index(usize),
 }
 
+#[allow(dead_code)]
 pub enum Command {
     Foreground(Foreground),
     ToggleBoost,
@@ -51,6 +52,7 @@ pub struct DisplayState {
     pub current: ColorValues,
 }
 
+#[allow(dead_code)]
 pub struct AppState {
     pub displays: Vec<DisplayState>,
     pub active_profile: Option<String>,

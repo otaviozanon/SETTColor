@@ -2,26 +2,33 @@
 
 mod app;
 mod autostart;
+mod backend;
 mod branding;
+mod config;
+mod events;
 mod i18n;
 mod icons;
+mod import;
 mod logging;
+mod model;
 mod processes;
+mod profile;
+mod resolution;
 mod single_instance;
 mod theme;
 mod tray;
 mod widgets;
+mod worker;
 
 use app::{App, CoreHandle};
-use settcolor_core::backend::ColorBackend;
-use settcolor_core::backend::detect::detect;
-use settcolor_core::config;
-use settcolor_core::events::{self, SystemEvent};
-use settcolor_core::resolution::Win32Resolution;
-use settcolor_core::worker::{AppState, Command, Worker};
+use backend::ColorBackend;
+use backend::detect::detect;
+use events::SystemEvent;
+use resolution::Win32Resolution;
 use single_instance::InstanceGuard;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+use worker::{AppState, Command, Worker};
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -92,7 +99,7 @@ fn main() -> eframe::Result<()> {
     let mut gpu_label = String::from("—");
     let backend: Option<Box<dyn ColorBackend>> = match detect(config.gpu) {
         Ok(detection) => {
-            gpu_label = settcolor_core::backend::display_adapter_name()
+            gpu_label = backend::display_adapter_name()
                 .unwrap_or_else(|| format!("{:?}", detection.backend.vendor()));
             diagnostics = detection.diagnostics.clone();
             logging::log(&diagnostics);

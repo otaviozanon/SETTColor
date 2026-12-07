@@ -108,6 +108,7 @@ pub fn to_fraction(value: i32, range: &Range) -> f32 {
     (range.clamp(value) - range.min) as f32 / range.span() as f32
 }
 
+#[allow(dead_code)]
 pub fn from_fraction(fraction: f32, range: &Range) -> i32 {
     let raw = range.min as f32 + fraction.clamp(0.0, 1.0) * range.span() as f32;
     let snapped = (raw / range.step as f32).round() as i32 * range.step + range.min % range.step;

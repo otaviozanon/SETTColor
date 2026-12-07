@@ -1,4 +1,4 @@
-use settcolor_core::config::Language;
+use crate::config::Language;
 
 pub struct Strings {
     pub general: &'static str,
@@ -174,8 +174,8 @@ pub fn resolve_language(language: Language) -> Language {
     }
 }
 
-pub fn attr_name(strings: &Strings, attr: settcolor_core::model::Attr) -> &'static str {
-    use settcolor_core::model::Attr;
+pub fn attr_name(strings: &Strings, attr: crate::model::Attr) -> &'static str {
+    use crate::model::Attr;
     match attr {
         Attr::Saturation => strings.saturation,
         Attr::Brightness => strings.brightness,

@@ -3,6 +3,7 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Default)]
 pub struct Foreground {
+    #[allow(dead_code)]
     pub pid: u32,
     pub path: Option<String>,
     pub exe: Option<String>,

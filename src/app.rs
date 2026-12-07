@@ -1,19 +1,19 @@
 use crate::autostart;
+use crate::config::{Config, Language, Profile};
 use crate::i18n::{self, Strings};
 use crate::icons;
+use crate::import;
 use crate::logging;
+use crate::model::{ALL_ATTRS, Attr, Display, DisplayMode};
 use crate::processes::{self, ProcessEntry};
+use crate::resolution::Win32Resolution;
 use crate::theme;
 use crate::tray::{self, TrayAction};
 use crate::widgets::{self, Icon};
+use crate::worker::{AppState, Command, ProfileRef};
 use eframe::egui;
 use egui::{Color32, RichText};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use settcolor_core::config::{Config, Language, Profile};
-use settcolor_core::import;
-use settcolor_core::model::{ALL_ATTRS, Attr, Display, DisplayMode};
-use settcolor_core::resolution::Win32Resolution;
-use settcolor_core::worker::{AppState, Command, ProfileRef};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
@@ -332,7 +332,7 @@ impl App {
     }
 
     fn preview_import(&mut self) {
-        let dir = settcolor_core::config::old_config_dir();
+        let dir = crate::config::old_config_dir();
         let ini_path = dir.join("vibranceGUI.ini");
         let xml_path = dir.join("applicationData.xml");
         let ini = std::fs::read_to_string(&ini_path)
@@ -375,18 +375,18 @@ impl App {
             return;
         }
         self.import_checked = true;
-        let marker = settcolor_core::config::config_path().with_file_name("imported");
+        let marker = crate::config::config_path().with_file_name("imported");
         if marker.exists() {
             return;
         }
-        let dir = settcolor_core::config::old_config_dir();
+        let dir = crate::config::old_config_dir();
         if dir.join("vibranceGUI.ini").exists() && dir.join("applicationData.xml").exists() {
             self.preview_import();
         }
     }
 
     fn mark_imported(&self) {
-        let marker = settcolor_core::config::config_path().with_file_name("imported");
+        let marker = crate::config::config_path().with_file_name("imported");
         let _ = std::fs::write(marker, b"1");
     }
 
@@ -874,12 +874,9 @@ impl App {
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
                         ui.label(
-                            RichText::new(format!(
-                                "{}%",
-                                settcolor_core::model::percent(value, &range)
-                            ))
-                            .small()
-                            .color(Color32::GRAY),
+                            RichText::new(format!("{}%", crate::model::percent(value, &range)))
+                                .small()
+                                .color(Color32::GRAY),
                         );
                     },
                 );

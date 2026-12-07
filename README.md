@@ -26,13 +26,13 @@ target/release/settcolor.exe
 Build de desenvolvimento:
 
 ```bash
-cargo run -p settcolor-app
+cargo run
 ```
 
 Diagnóstico sem abrir a UI:
 
 ```bash
-cargo run -p settcolor-app -- --diagnose
+cargo run -- --diagnose
 ```
 
 Saída de exemplo:
@@ -73,8 +73,23 @@ Amd  \\.\DISPLAY1  SPRO24  primary=true ...
 ## Estrutura
 
 ```
-crates/settcolor-core   # backends, config, perfis, import, resolução, watcher, worker
-crates/settcolor-app    # egui, bandeja, hotkey, autostart, i18n
+src/
+  main.rs        # entrada, single instance, worker thread, bandeja
+  app.rs         # UI egui, sidebar, editor, configurações
+  backend/       # AMD (ADL) e NVIDIA (NVAPI)
+  config.rs      # config.json, defaults, paths
+  model.rs       # atributos, displays, ranges
+  profile.rs     # detecção de processo em foco
+  worker.rs      # máquina de estado de perfis/cores/resolução
+  events.rs      # hotkeys e eventos de sistema
+  import.rs      # importação do vibranceGUI antigo
+  resolution.rs  # troca/restauração de resolução
+  tray.rs        # bandeja Win32
+  autostart.rs   # início com Windows
+  i18n.rs        # PT-BR/EN
+  theme.rs, widgets.rs, icons.rs, branding.rs, logging.rs, processes.rs, single_instance.rs
+assets/icon.ico
+tests/fixtures/  # arquivos do vibranceGUI usados nos testes de import
 ```
 
 Licença: não definida.
