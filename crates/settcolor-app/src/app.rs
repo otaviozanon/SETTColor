@@ -8,7 +8,7 @@ use crate::tray::{self, Tray};
 use crate::widgets::{self, Icon};
 use eframe::egui;
 use egui::{Color32, RichText};
-use settcolor_core::config::{Config, GpuChoice, Language, Profile};
+use settcolor_core::config::{Config, Language, Profile};
 use settcolor_core::import;
 use settcolor_core::model::{ALL_ATTRS, Attr, DisplayMode};
 use settcolor_core::resolution::Win32Resolution;
@@ -26,6 +26,12 @@ pub struct CoreHandle {
 pub enum Selection {
     Desktop,
     Profile(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HotkeySlot {
+    Toggle,
+    Cycle,
 }
 
 pub struct ImportPreview {
@@ -57,6 +63,8 @@ pub struct App {
     pub modes: HashMap<String, Vec<DisplayMode>>,
     pub icons: HashMap<String, Option<egui::TextureHandle>>,
     pub local_warning: Option<String>,
+    pub capturing_hotkey: Option<HotkeySlot>,
+    pub hotkeys_changed: bool,
 }
 
 impl App {
@@ -110,6 +118,8 @@ impl App {
             modes: HashMap::new(),
             icons: HashMap::new(),
             local_warning: None,
+            capturing_hotkey: None,
+            hotkeys_changed: false,
         }
     }
 
@@ -348,8 +358,15 @@ impl App {
             .show(ctx, |ui| {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(strings.app_title).font(theme::semibold(20.0)));
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(RichText::new("SETT").font(theme::semibold(20.0)));
+                    ui.label(
+                        RichText::new("Color")
+                            .font(theme::semibold(20.0))
+                            .color(theme::GOLD),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(2.0);
                         let boost_text = if self.state.boost {
                             strings.boost_on
                         } else {
@@ -360,30 +377,19 @@ impl App {
                         } else {
                             Color32::from_rgb(87, 35, 35)
                         };
-                        let response = ui.add(
-                            egui::Button::new(RichText::new(boost_text).color(Color32::WHITE))
-                                .fill(fill),
+                        let response = ui.add_sized(
+                            [44.0, 20.0],
+                            egui::Button::new(
+                                RichText::new(boost_text).size(11.0).color(Color32::WHITE),
+                            )
+                            .fill(fill),
                         );
                         if response.on_hover_text(strings.boost_hint).clicked() {
                             self.send(Command::ToggleBoost);
                         }
                     });
                 });
-                let (status, status_color) = if !self.state.boost {
-                    (strings.paused.to_string(), theme::GOLD)
-                } else if let Some(name) = &self.state.active_profile {
-                    (
-                        format!("{}: {}", strings.active_profile, name),
-                        Color32::from_rgb(96, 165, 250),
-                    )
-                } else {
-                    (strings.desktop.to_string(), Color32::GRAY)
-                };
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&self.gpu_label).small().color(Color32::GRAY));
-                    ui.label(RichText::new("·").small().color(Color32::GRAY));
-                    ui.label(RichText::new(status).small().color(status_color));
-                });
+                ui.label(RichText::new(&self.gpu_label).small().color(theme::MUTED));
                 ui.add_space(2.0);
                 ui.separator();
                 ui.label(
@@ -409,8 +415,8 @@ impl App {
                             .color(Color32::GRAY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(2.0);
-                        if widgets::icon_only_button(
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if widgets::icon_only_button_boxed(
                             ui,
                             Icon::Plus,
                             strings.add_app,
@@ -426,6 +432,7 @@ impl App {
                     .id_salt("profiles")
                     .max_height(list_height)
                     .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width() - 8.0);
                         ui.spacing_mut().item_spacing.y = 1.0;
                         if self.state.config.profiles.is_empty() {
                             ui.label(
@@ -868,12 +875,12 @@ impl App {
         if !self.show_settings {
             return;
         }
+        self.handle_hotkey_capture(ctx);
         let strings = self.strings;
         let mut open = true;
         let mut affect_primary = self.state.config.affect_primary_only;
         let mut never_resolution = self.state.config.never_change_resolution;
         let mut language = self.state.config.language;
-        let mut gpu = self.state.config.gpu;
         let autostart_enabled = autostart::is_enabled();
         let mut autostart_checked = autostart_enabled;
 
@@ -920,37 +927,86 @@ impl App {
                     self.send(Command::SetLanguage(language));
                     self.strings = i18n::resolve(i18n::resolve_language(language));
                 }
-                ui.horizontal(|ui| {
-                    ui.label(strings.gpu);
-                    egui::ComboBox::from_id_salt("gpu")
-                        .selected_text(match gpu {
-                            GpuChoice::Auto => strings.auto,
-                            GpuChoice::Amd => "AMD",
-                            GpuChoice::Nvidia => "NVIDIA",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut gpu, GpuChoice::Auto, strings.auto);
-                            ui.selectable_value(&mut gpu, GpuChoice::Amd, "AMD");
-                            ui.selectable_value(&mut gpu, GpuChoice::Nvidia, "NVIDIA");
-                        });
-                });
-                if gpu != self.state.config.gpu {
-                    self.send(Command::SetGpu(gpu));
+                ui.separator();
+                ui.label(RichText::new(strings.shortcuts).strong());
+                self.hotkey_row(ui, HotkeySlot::Toggle, strings.hotkey_toggle_label);
+                self.hotkey_row(ui, HotkeySlot::Cycle, strings.hotkey_cycle_label);
+                if self.hotkeys_changed {
                     ui.label(
                         RichText::new(strings.restart_to_apply)
                             .small()
                             .color(theme::GOLD),
                     );
                 }
-                ui.separator();
-                if ui.button(strings.import).clicked() {
-                    self.preview_import();
-                }
                 if let Some(warning) = &self.local_warning {
                     ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
                 }
             });
         self.show_settings = open;
+    }
+
+    fn hotkey_row(&mut self, ui: &mut egui::Ui, slot: HotkeySlot, label: &str) {
+        let strings = self.strings;
+        let value = match slot {
+            HotkeySlot::Toggle => self.state.config.hotkey.clone(),
+            HotkeySlot::Cycle => self.state.config.cycle_hotkey.clone(),
+        };
+        ui.horizontal(|ui| {
+            ui.label(label);
+            let text = if self.capturing_hotkey == Some(slot) {
+                strings.press_keys.to_string()
+            } else {
+                value
+            };
+            let button =
+                egui::Button::new(RichText::new(text).size(12.0)).min_size(egui::vec2(120.0, 22.0));
+            if ui.add(button).clicked() {
+                self.capturing_hotkey = Some(slot);
+            }
+        });
+    }
+
+    fn handle_hotkey_capture(&mut self, ctx: &egui::Context) {
+        let Some(slot) = self.capturing_hotkey else {
+            return;
+        };
+        let mut action: Option<Option<String>> = None;
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    if *key == egui::Key::Escape {
+                        action = Some(None);
+                        break;
+                    }
+                    if let Some(text) = format_hotkey(modifiers, *key) {
+                        action = Some(Some(text));
+                        break;
+                    }
+                }
+            }
+        });
+        let Some(action) = action else {
+            return;
+        };
+        self.capturing_hotkey = None;
+        let Some(text) = action else {
+            return;
+        };
+        match slot {
+            HotkeySlot::Toggle => self.state.config.hotkey = text,
+            HotkeySlot::Cycle => self.state.config.cycle_hotkey = text,
+        }
+        self.hotkeys_changed = true;
+        self.send(Command::SetHotkeys {
+            toggle: self.state.config.hotkey.clone(),
+            cycle: self.state.config.cycle_hotkey.clone(),
+        });
     }
 
     fn process_window(&mut self, ctx: &egui::Context) {
@@ -1085,6 +1141,36 @@ impl App {
             self.confirm_remove = None;
         }
     }
+}
+
+fn format_hotkey(modifiers: &egui::Modifiers, key: egui::Key) -> Option<String> {
+    let mut parts = Vec::new();
+    if modifiers.ctrl || modifiers.command {
+        parts.push("Ctrl");
+    }
+    if modifiers.alt {
+        parts.push("Alt");
+    }
+    if modifiers.shift {
+        parts.push("Shift");
+    }
+    if parts.is_empty() {
+        return None;
+    }
+
+    let name = key.name();
+    let allowed = (name.len() == 1 && name.chars().all(|ch| ch.is_ascii_alphanumeric()))
+        || (name.starts_with('F')
+            && name[1..]
+                .parse::<u8>()
+                .map(|n| (1..=12).contains(&n))
+                .unwrap_or(false))
+        || name == "Space";
+    if !allowed {
+        return None;
+    }
+    parts.push(name);
+    Some(parts.join("+"))
 }
 
 impl eframe::App for App {

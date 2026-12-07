@@ -9,7 +9,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_V,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
+    UnregisterHotKey, VK_F1, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, GetWindowThreadProcessId, MSG,
@@ -19,13 +20,61 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub enum SystemEvent {
     Focus(Foreground),
     ToggleBoost,
+    CycleProfile,
     HotkeyStatus(bool),
 }
 
 static SENDER: OnceLock<Sender<SystemEvent>> = OnceLock::new();
 
-pub fn spawn(tx: Sender<SystemEvent>) -> std::io::Result<()> {
+pub fn parse_hotkey(text: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+    let mut mods = HOT_KEY_MODIFIERS(0);
+    let mut key = None;
+    for part in text.split('+') {
+        let token = part.trim().to_lowercase();
+        match token.as_str() {
+            "" => {}
+            "ctrl" | "control" => mods |= MOD_CONTROL,
+            "alt" => mods |= MOD_ALT,
+            "shift" => mods |= MOD_SHIFT,
+            "win" | "super" => mods |= MOD_WIN,
+            other => {
+                if key.is_some() {
+                    return None;
+                }
+                key = key_code(other);
+            }
+        }
+    }
+    key.map(|code| (mods | MOD_NOREPEAT, code))
+}
+
+fn key_code(token: &str) -> Option<u32> {
+    if token.len() == 1 {
+        let ch = token.chars().next()?;
+        if ch.is_ascii_alphabetic() {
+            return Some(ch.to_ascii_uppercase() as u32);
+        }
+        if ch.is_ascii_digit() {
+            return Some(ch as u32);
+        }
+    }
+    if let Some(number) = token.strip_prefix('f') {
+        if let Ok(number) = number.parse::<u32>() {
+            if (1..=12).contains(&number) {
+                return Some(VK_F1.0 as u32 + number - 1);
+            }
+        }
+    }
+    match token {
+        "space" => Some(VK_SPACE.0 as u32),
+        _ => None,
+    }
+}
+
+pub fn spawn(tx: Sender<SystemEvent>, toggle: &str, cycle: &str) -> std::io::Result<()> {
     let _ = SENDER.set(tx.clone());
+    let toggle_hotkey = parse_hotkey(toggle);
+    let cycle_hotkey = parse_hotkey(cycle);
     std::thread::Builder::new()
         .name("settcolor-events".into())
         .spawn(move || unsafe {
@@ -42,20 +91,32 @@ pub fn spawn(tx: Sender<SystemEvent>) -> std::io::Result<()> {
                 WINEVENT_OUTOFCONTEXT,
             );
 
-            let hotkey_ok =
-                RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_V.0 as u32)
-                    .is_ok();
-            let _ = tx.send(SystemEvent::HotkeyStatus(hotkey_ok));
+            let toggle_ok = toggle_hotkey
+                .map(|(mods, key)| RegisterHotKey(None, 1, mods, key).is_ok())
+                .unwrap_or(false);
+            let cycle_ok = cycle_hotkey
+                .map(|(mods, key)| RegisterHotKey(None, 2, mods, key).is_ok())
+                .unwrap_or(false);
+            let _ = tx.send(SystemEvent::HotkeyStatus(toggle_ok && cycle_ok));
 
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                if msg.message == WM_HOTKEY && msg.wParam.0 == 1 {
-                    let _ = tx.send(SystemEvent::ToggleBoost);
+                if msg.message == WM_HOTKEY {
+                    match msg.wParam.0 {
+                        1 => {
+                            let _ = tx.send(SystemEvent::ToggleBoost);
+                        }
+                        2 => {
+                            let _ = tx.send(SystemEvent::CycleProfile);
+                        }
+                        _ => {}
+                    }
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
             let _ = UnregisterHotKey(None, 1);
+            let _ = UnregisterHotKey(None, 2);
             let _ = UnhookWinEvent(hook);
         })
         .map(|_| ())

@@ -51,11 +51,17 @@ pub struct Config {
     pub gpu: GpuChoice,
     pub language: Language,
     pub hotkey: String,
+    #[serde(default = "default_cycle_hotkey")]
+    pub cycle_hotkey: String,
     pub autostart: bool,
     pub affect_primary_only: bool,
     pub never_change_resolution: bool,
     pub desktop: DesktopProfile,
     pub profiles: Vec<Profile>,
+}
+
+fn default_cycle_hotkey() -> String {
+    "Ctrl+Alt+C".to_string()
 }
 
 impl Default for Config {
@@ -65,6 +71,7 @@ impl Default for Config {
             gpu: GpuChoice::Auto,
             language: Language::Auto,
             hotkey: "Ctrl+Alt+V".into(),
+            cycle_hotkey: default_cycle_hotkey(),
             autostart: false,
             affect_primary_only: false,
             never_change_resolution: false,

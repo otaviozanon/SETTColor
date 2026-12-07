@@ -92,7 +92,8 @@ fn main() -> eframe::Result<()> {
     let mut gpu_label = String::from("—");
     let backend: Option<Box<dyn ColorBackend>> = match detect(config.gpu) {
         Ok(detection) => {
-            gpu_label = format!("{:?}", detection.backend.vendor());
+            gpu_label = settcolor_core::backend::display_adapter_name()
+                .unwrap_or_else(|| format!("{:?}", detection.backend.vendor()));
             diagnostics = detection.diagnostics.clone();
             logging::log(&diagnostics);
             Some(detection.backend)
@@ -109,7 +110,7 @@ fn main() -> eframe::Result<()> {
     let (state_tx, state_rx) = mpsc::channel::<AppState>();
     let (event_tx, event_rx) = mpsc::channel::<SystemEvent>();
 
-    if let Err(e) = events::spawn(event_tx) {
+    if let Err(e) = events::spawn(event_tx, &config.hotkey, &config.cycle_hotkey) {
         logging::log(&format!("event thread: {e}"));
     }
 
@@ -119,6 +120,7 @@ fn main() -> eframe::Result<()> {
             let command = match event {
                 SystemEvent::Focus(fg) => Command::Foreground(fg),
                 SystemEvent::ToggleBoost => Command::ToggleBoost,
+                SystemEvent::CycleProfile => Command::CycleProfile,
                 SystemEvent::HotkeyStatus(ok) => Command::HotkeyStatus(ok),
             };
             if bridge_tx.send(command).is_err() {

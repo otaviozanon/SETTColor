@@ -37,6 +37,11 @@ pub enum Command {
     ReplaceConfig(Box<Config>),
     RescanDisplays,
     HotkeyStatus(bool),
+    SetHotkeys {
+        toggle: String,
+        cycle: String,
+    },
+    CycleProfile,
     Shutdown,
 }
 
@@ -176,6 +181,12 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
             Command::HotkeyStatus(ok) => {
                 self.hotkey_ok = ok;
             }
+            Command::SetHotkeys { toggle, cycle } => {
+                self.config.hotkey = toggle;
+                self.config.cycle_hotkey = cycle;
+                self.dirty = true;
+            }
+            Command::CycleProfile => self.cycle_profile(),
             Command::Shutdown => {}
         }
     }
@@ -291,6 +302,21 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
             .entry(device.to_string())
             .or_default()
             .extend(delta);
+    }
+
+    fn cycle_profile(&mut self) {
+        if self.config.profiles.is_empty() {
+            return;
+        }
+        let next = match self.active {
+            Some(index) => (index + 1) % self.config.profiles.len(),
+            None => 0,
+        };
+        self.restore_resolutions();
+        self.boost = true;
+        self.active = Some(next);
+        self.active_device = self.primary_device();
+        self.apply_profile(next);
     }
 
     fn set_color(&mut self, profile: ProfileRef, device: &str, attr: Attr, value: i32) {
@@ -652,5 +678,21 @@ mod tests {
         w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
         assert!(w.state().boost);
         assert_eq!(w.state().displays[0].current[&Attr::Saturation], 160);
+    }
+
+    #[test]
+    fn cycle_profile_walks_the_list() {
+        let mut w = test_worker();
+        let mut second = w.config.profiles[0].clone();
+        second.name = "Second".into();
+        second.path = r"C:\games\second.exe".into();
+        w.config.profiles.push(second);
+
+        w.handle(Command::CycleProfile);
+        assert_eq!(w.state().active_profile.as_deref(), Some("CS2"));
+        w.handle(Command::CycleProfile);
+        assert_eq!(w.state().active_profile.as_deref(), Some("Second"));
+        w.handle(Command::CycleProfile);
+        assert_eq!(w.state().active_profile.as_deref(), Some("CS2"));
     }
 }

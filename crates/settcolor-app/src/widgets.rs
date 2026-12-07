@@ -92,6 +92,43 @@ pub fn icon_only_button(
     clicked
 }
 
+pub fn icon_only_button_boxed(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tooltip: &str,
+    normal: Color32,
+    hover: Color32,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tooltip)
+    });
+    let clicked = response.clicked();
+    if ui.is_rect_visible(rect) {
+        let background = if response.hovered() {
+            Color32::from_rgb(43, 47, 57)
+        } else {
+            Color32::from_rgb(34, 37, 45)
+        };
+        ui.painter().rect_filled(rect, 4.0, background);
+        ui.painter().rect_stroke(
+            rect,
+            4.0,
+            Stroke::new(1.0_f32, Color32::from_rgb(58, 64, 77)),
+            StrokeKind::Inside,
+        );
+        let color = if response.hovered() { hover } else { normal };
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(rect.center(), egui::vec2(12.0, 12.0)),
+            icon,
+            color,
+        );
+    }
+    response.on_hover_text(tooltip);
+    clicked
+}
+
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let scale = rect.width() / 14.0;
     let stroke = Stroke::new((1.4_f32 * scale).max(1.0), color);
