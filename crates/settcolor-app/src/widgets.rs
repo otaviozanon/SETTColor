@@ -57,7 +57,13 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> bool {
     clicked
 }
 
-pub fn icon_only_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> bool {
+pub fn icon_only_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tooltip: &str,
+    normal: Color32,
+    hover: Color32,
+) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tooltip)
@@ -74,11 +80,7 @@ pub fn icon_only_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> bool {
             ui.painter()
                 .rect_filled(rect, 4.0, Color32::from_rgb(43, 47, 57));
         }
-        let color = if response.hovered() {
-            theme::DANGER
-        } else {
-            theme::MUTED
-        };
+        let color = if response.hovered() { hover } else { normal };
         paint_icon(
             ui.painter(),
             Rect::from_center_size(rect.center(), egui::vec2(12.0, 12.0)),

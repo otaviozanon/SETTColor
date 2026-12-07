@@ -3,6 +3,7 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke};
 
 pub const ACCENT: Color32 = Color32::from_rgb(76, 141, 255);
 pub const DANGER: Color32 = Color32::from_rgb(248, 81, 73);
+pub const DANGER_HOVER: Color32 = Color32::from_rgb(255, 123, 114);
 pub const MUTED: Color32 = Color32::from_rgb(139, 148, 158);
 pub const GOLD: Color32 = Color32::from_rgb(212, 175, 55);
 
@@ -53,6 +54,7 @@ pub fn install(ctx: &egui::Context) {
     style.spacing.button_padding = egui::vec2(9.0, 4.0);
     style.spacing.interact_size = egui::vec2(24.0, 22.0);
     style.spacing.slider_width = 170.0;
+    style.spacing.slider_rail_height = 4.0;
     style.spacing.indent = 14.0;
     style.spacing.combo_width = 120.0;
 

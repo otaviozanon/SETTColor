@@ -336,6 +336,7 @@ impl App {
         egui::SidePanel::left("sidebar")
             .exact_width(240.0)
             .resizable(false)
+            .show_separator_line(false)
             .show(ctx, |ui| {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -393,13 +394,20 @@ impl App {
                 }
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
+                    ui.set_height(18.0);
                     ui.label(
                         RichText::new(strings.profiles.to_uppercase())
                             .small()
                             .color(Color32::GRAY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("+").clicked() {
+                        if widgets::icon_only_button(
+                            ui,
+                            Icon::Plus,
+                            strings.add_app,
+                            theme::MUTED,
+                            theme::GOLD,
+                        ) {
                             self.pick_file();
                         }
                     });
@@ -435,38 +443,47 @@ impl App {
                             .collect();
                         for (index, name, path, missing) in profiles {
                             let icon = self.icon_for(ui.ctx(), &path);
-                            ui.horizontal(|ui| {
-                                if let Some(texture) = icon {
-                                    ui.add(
-                                        egui::Image::new(&texture)
-                                            .fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                            ui.scope(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.horizontal(|ui| {
+                                    if let Some(texture) = icon {
+                                        ui.add(
+                                            egui::Image::new(&texture)
+                                                .fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                                        );
+                                    } else if missing {
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(16.0, 16.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        widgets::paint_icon(
+                                            ui.painter(),
+                                            rect.shrink(1.0),
+                                            Icon::Warning,
+                                            theme::GOLD,
+                                        );
+                                    } else {
+                                        ui.label("•");
+                                    }
+                                    let selected = self.selection == Selection::Profile(index);
+                                    let width = (ui.available_width() - 24.0).max(40.0);
+                                    let label = ui.add_sized(
+                                        [width, 18.0],
+                                        egui::SelectableLabel::new(selected, name),
                                     );
-                                } else if missing {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(16.0, 16.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    widgets::paint_icon(
-                                        ui.painter(),
-                                        rect.shrink(1.0),
-                                        Icon::Warning,
-                                        theme::GOLD,
-                                    );
-                                } else {
-                                    ui.label("•");
-                                }
-                                let selected = self.selection == Selection::Profile(index);
-                                let width = (ui.available_width() - 20.0).max(40.0);
-                                let label = ui.add_sized(
-                                    [width, 18.0],
-                                    egui::SelectableLabel::new(selected, name),
-                                );
-                                if label.clicked() {
-                                    self.selection = Selection::Profile(index);
-                                }
-                                if widgets::icon_only_button(ui, Icon::Trash, strings.remove) {
-                                    self.confirm_remove = Some(index);
-                                }
+                                    if label.clicked() {
+                                        self.selection = Selection::Profile(index);
+                                    }
+                                    if widgets::icon_only_button(
+                                        ui,
+                                        Icon::Trash,
+                                        strings.remove,
+                                        theme::DANGER,
+                                        theme::DANGER_HOVER,
+                                    ) {
+                                        self.confirm_remove = Some(index);
+                                    }
+                                });
                             });
                         }
                     });
@@ -508,39 +525,41 @@ impl App {
                         );
                     }
                 });
+                let rect = ui.max_rect();
+                ui.painter().vline(
+                    rect.right() - 0.5,
+                    rect.y_range(),
+                    egui::Stroke::new(1.0_f32, Color32::BLACK),
+                );
             });
     }
 
     fn detail(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if let Some(error) = &self.init_error {
-                        ui.add_space(20.0);
-                        ui.heading(self.strings.no_gpu);
-                        ui.add_space(8.0);
-                        ui.label(error);
-                        ui.add_space(12.0);
-                        if ui.button(self.strings.copy_diagnostics).clicked() {
-                            ui.ctx().copy_text(self.diagnostics.clone());
-                        }
-                        return;
+            if let Some(error) = &self.init_error {
+                ui.add_space(20.0);
+                ui.heading(self.strings.no_gpu);
+                ui.add_space(8.0);
+                ui.label(error);
+                ui.add_space(12.0);
+                if ui.button(self.strings.copy_diagnostics).clicked() {
+                    ui.ctx().copy_text(self.diagnostics.clone());
+                }
+                return;
+            }
+            if !self.state.hotkey_ok {
+                ui.label(RichText::new(self.strings.hotkey_failed).color(theme::GOLD));
+            }
+            match self.selection {
+                Selection::Desktop => self.editor(ui, ProfileRef::Desktop),
+                Selection::Profile(index) => {
+                    if index < self.state.config.profiles.len() {
+                        self.editor(ui, ProfileRef::Index(index));
+                    } else {
+                        self.selection = Selection::Desktop;
                     }
-                    if !self.state.hotkey_ok {
-                        ui.label(RichText::new(self.strings.hotkey_failed).color(theme::GOLD));
-                    }
-                    match self.selection {
-                        Selection::Desktop => self.editor(ui, ProfileRef::Desktop),
-                        Selection::Profile(index) => {
-                            if index < self.state.config.profiles.len() {
-                                self.editor(ui, ProfileRef::Index(index));
-                            } else {
-                                self.selection = Selection::Desktop;
-                            }
-                        }
-                    }
-                });
+                }
+            }
         });
     }
 
@@ -558,6 +577,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading(&name);
         });
+        let hint = match target {
+            ProfileRef::Desktop => strings.desktop_hint.to_string(),
+            ProfileRef::Index(_) => strings.profile_hint.replace("{}", &name),
+        };
+        ui.label(RichText::new(hint).small().color(Color32::GRAY));
         if let ProfileRef::Index(index) = target {
             let missing = !Path::new(&path).exists();
             ui.horizontal(|ui| {
@@ -594,174 +618,220 @@ impl App {
         let mut order: Vec<usize> = (0..displays.len()).collect();
         order.sort_by_key(|&index| !displays[index].display.primary);
         let mut selected = self.selected_monitor.min(displays.len() - 1);
-        if displays.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                for &index in &order {
-                    let display = &displays[index].display;
-                    let label = if display.primary {
-                        format!(
-                            "{} {} · {} ({})",
-                            strings.monitor,
-                            index + 1,
-                            display.name,
-                            strings.primary
-                        )
-                    } else {
-                        format!("{} {} · {}", strings.monitor, index + 1, display.name)
-                    };
-                    if ui.selectable_label(selected == index, label).clicked() {
-                        selected = index;
-                    }
+
+        egui::Frame::new()
+            .fill(Color32::from_rgb(24, 26, 32))
+            .inner_margin(egui::Margin::symmetric(0, 4))
+            .show(ui, |ui| {
+                if displays.len() > 1 {
+                    let gap = 8.0;
+                    let width = ((ui.available_width() - gap * (displays.len() as f32 - 1.0))
+                        / displays.len() as f32)
+                        .max(110.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for &index in &order {
+                            let display = &displays[index].display;
+                            let label = if display.primary {
+                                format!(
+                                    "{} {} · {} ({})",
+                                    strings.monitor,
+                                    index + 1,
+                                    display.name,
+                                    strings.primary
+                                )
+                            } else {
+                                format!("{} {} · {}", strings.monitor, index + 1, display.name)
+                            };
+                            let response = ui.add_sized(
+                                [width, 24.0],
+                                egui::SelectableLabel::new(
+                                    selected == index,
+                                    RichText::new(label).size(12.0),
+                                ),
+                            );
+                            if response.clicked() {
+                                selected = index;
+                            }
+                        }
+                    });
+                } else if let Some(display) = displays.first() {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} 1 · {} ({})",
+                            strings.monitor, display.display.name, strings.primary
+                        ))
+                        .small()
+                        .color(Color32::GRAY),
+                    );
                 }
             });
-        } else if let Some(display) = displays.first() {
-            ui.label(
-                RichText::new(format!(
-                    "{} 1 · {} ({})",
-                    strings.monitor, display.display.name, strings.primary
-                ))
-                .small()
-                .color(Color32::GRAY),
-            );
-        }
         self.selected_monitor = selected;
-        ui.add_space(6.0);
+        ui.add_space(2.0);
+        ui.separator();
+        ui.add_space(2.0);
 
-        let display_state = &displays[selected];
+        let display_state = displays[selected].clone();
         let display = &display_state.display;
         let device = display.device.clone();
         let current = display_state.current.clone();
         let modes = self.mode_cache(&device);
-        for attr in ALL_ATTRS {
-            let Some(range) = display.caps.range(attr) else {
-                continue;
-            };
-            let fallback = match target {
-                ProfileRef::Desktop => self
-                    .state
-                    .config
-                    .desktop
-                    .colors
-                    .get(&device)
-                    .and_then(|values| values.get(&attr))
-                    .copied()
-                    .or_else(|| current.get(&attr).copied())
-                    .unwrap_or(range.default),
-                ProfileRef::Index(index) => self
-                    .state
-                    .config
-                    .profiles
-                    .get(index)
-                    .and_then(|p| p.colors.get(&device))
-                    .and_then(|v| v.get(&attr))
-                    .copied()
-                    .or_else(|| {
-                        self.state
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                for attr in ALL_ATTRS {
+                    let Some(range) = display.caps.range(attr) else {
+                        continue;
+                    };
+                    let fallback = match target {
+                        ProfileRef::Desktop => self
+                            .state
                             .config
                             .desktop
                             .colors
                             .get(&device)
+                            .and_then(|values| values.get(&attr))
+                            .copied()
+                            .or_else(|| current.get(&attr).copied())
+                            .unwrap_or(range.default),
+                        ProfileRef::Index(index) => self
+                            .state
+                            .config
+                            .profiles
+                            .get(index)
+                            .and_then(|p| p.colors.get(&device))
                             .and_then(|v| v.get(&attr))
                             .copied()
-                    })
-                    .or_else(|| current.get(&attr).copied())
-                    .unwrap_or(range.default),
-            };
-            let mut value = fallback;
-            ui.horizontal(|ui| {
-                ui.add_sized(
-                    [80.0, 20.0],
-                    egui::Label::new(i18n::attr_name(strings, attr)),
-                );
-                let response = ui.add(
-                    egui::Slider::new(&mut value, range.min..=range.max)
-                        .step_by(range.step.max(1) as f64),
-                );
-                if response.changed() {
-                    self.set_local_color(target, &device, attr, value);
-                    self.send(Command::SetColor {
-                        profile: match target {
-                            ProfileRef::Desktop => ProfileRef::Desktop,
-                            ProfileRef::Index(index) => ProfileRef::Index(index),
-                        },
-                        device: device.clone(),
-                        attr,
-                        value,
+                            .or_else(|| {
+                                self.state
+                                    .config
+                                    .desktop
+                                    .colors
+                                    .get(&device)
+                                    .and_then(|v| v.get(&attr))
+                                    .copied()
+                            })
+                            .or_else(|| current.get(&attr).copied())
+                            .unwrap_or(range.default),
+                    };
+                    let mut value = fallback;
+                    ui.horizontal(|ui| {
+                        ui.add_sized(
+                            [80.0, 18.0],
+                            egui::Label::new(i18n::attr_name(strings, attr)),
+                        );
+                        let response = ui
+                            .scope(|ui| {
+                                ui.spacing_mut().interact_size.y = 16.0;
+                                ui.add(
+                                    egui::Slider::new(&mut value, range.min..=range.max)
+                                        .step_by(range.step.max(1) as f64),
+                                )
+                            })
+                            .inner;
+                        if response.changed() {
+                            self.set_local_color(target, &device, attr, value);
+                            self.send(Command::SetColor {
+                                profile: match target {
+                                    ProfileRef::Desktop => ProfileRef::Desktop,
+                                    ProfileRef::Index(index) => ProfileRef::Index(index),
+                                },
+                                device: device.clone(),
+                                attr,
+                                value,
+                            });
+                        }
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(38.0, 16.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}%",
+                                        settcolor_core::model::percent(value, &range)
+                                    ))
+                                    .small()
+                                    .color(Color32::GRAY),
+                                );
+                            },
+                        );
+                        let default_button =
+                            egui::Button::new(RichText::new(strings.default_value).size(11.0));
+                        if ui.add_sized([54.0, 18.0], default_button).clicked() {
+                            self.set_local_color(target, &device, attr, range.default);
+                            self.send(Command::SetColor {
+                                profile: match target {
+                                    ProfileRef::Desktop => ProfileRef::Desktop,
+                                    ProfileRef::Index(index) => ProfileRef::Index(index),
+                                },
+                                device: device.clone(),
+                                attr,
+                                value: range.default,
+                            });
+                        }
                     });
                 }
-                ui.label(
-                    RichText::new(format!(
-                        "{}%",
-                        settcolor_core::model::percent(value, &range)
-                    ))
-                    .small()
-                    .color(Color32::GRAY),
-                );
-                if ui.small_button(strings.default_value).clicked() {
-                    self.set_local_color(target, &device, attr, range.default);
-                    self.send(Command::SetColor {
-                        profile: match target {
-                            ProfileRef::Desktop => ProfileRef::Desktop,
-                            ProfileRef::Index(index) => ProfileRef::Index(index),
-                        },
-                        device: device.clone(),
-                        attr,
-                        value: range.default,
-                    });
-                }
-            });
-        }
 
-        if let ProfileRef::Index(index) = target {
-            ui.add_space(10.0);
-            ui.separator();
-            let mut enabled = self.state.config.profiles[index].resolution.is_some();
-            if ui
-                .checkbox(&mut enabled, strings.resolution_switch)
-                .changed()
-            {
-                let resolution = if enabled {
-                    Win32Resolution::current_mode(&device).ok()
-                } else {
-                    None
-                };
-                self.state.config.profiles[index].resolution = resolution;
-                let profile = self.state.config.profiles[index].clone();
-                self.send(Command::UpsertProfile(profile));
-            }
-            if enabled {
-                if let Some(current) = self.state.config.profiles[index].resolution {
-                    let mut selected = current;
-                    egui::ComboBox::from_id_salt("resolution")
-                        .selected_text(format!(
-                            "{}x{} @ {} Hz",
-                            selected.width, selected.height, selected.refresh
-                        ))
-                        .show_ui(ui, |ui| {
-                            for mode in &modes {
-                                let label =
-                                    format!("{}x{} @ {} Hz", mode.width, mode.height, mode.refresh);
-                                if ui.selectable_label(*mode == selected, label).clicked() {
-                                    selected = *mode;
-                                }
-                            }
-                        });
-                    if selected != current {
-                        self.state.config.profiles[index].resolution = Some(selected);
+                if let ProfileRef::Index(index) = target {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    let mut enabled = self.state.config.profiles[index].resolution.is_some();
+                    if ui
+                        .checkbox(&mut enabled, strings.resolution_switch)
+                        .changed()
+                    {
+                        let resolution = if enabled {
+                            Win32Resolution::current_mode(&device).ok()
+                        } else {
+                            None
+                        };
+                        self.state.config.profiles[index].resolution = resolution;
                         let profile = self.state.config.profiles[index].clone();
                         self.send(Command::UpsertProfile(profile));
                     }
+                    if enabled {
+                        if let Some(current_mode) = self.state.config.profiles[index].resolution {
+                            let mut selected_mode = current_mode;
+                            egui::ComboBox::from_id_salt("resolution")
+                                .selected_text(format!(
+                                    "{}x{} @ {} Hz",
+                                    selected_mode.width,
+                                    selected_mode.height,
+                                    selected_mode.refresh
+                                ))
+                                .show_ui(ui, |ui| {
+                                    for mode in &modes {
+                                        let label = format!(
+                                            "{}x{} @ {} Hz",
+                                            mode.width, mode.height, mode.refresh
+                                        );
+                                        if ui
+                                            .selectable_label(*mode == selected_mode, label)
+                                            .clicked()
+                                        {
+                                            selected_mode = *mode;
+                                        }
+                                    }
+                                });
+                            if selected_mode != current_mode {
+                                self.state.config.profiles[index].resolution = Some(selected_mode);
+                                let profile = self.state.config.profiles[index].clone();
+                                self.send(Command::UpsertProfile(profile));
+                            }
+                        }
+                    }
                 }
-            }
-        }
 
-        if !self.state.warnings.is_empty() {
-            ui.add_space(12.0);
-            ui.separator();
-            for warning in &self.state.warnings {
-                ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
-            }
-        }
+                if !self.state.warnings.is_empty() {
+                    ui.add_space(10.0);
+                    ui.separator();
+                    for warning in &self.state.warnings {
+                        ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
+                    }
+                }
+            });
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
