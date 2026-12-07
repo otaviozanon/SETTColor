@@ -695,4 +695,81 @@ mod tests {
         w.handle(Command::CycleProfile);
         assert_eq!(w.state().active_profile.as_deref(), Some("CS2"));
     }
+
+    #[test]
+    fn removing_active_profile_restores_desktop() {
+        let mut w = test_worker();
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 160);
+
+        w.handle(Command::RemoveProfile(0));
+
+        assert_eq!(w.state().active_profile, None);
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 100);
+    }
+
+    #[test]
+    fn removing_active_profile_restores_resolution() {
+        let mut w = test_worker_with_resolution();
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(
+            w.res.modes.get(D1).copied(),
+            Some(DisplayMode {
+                width: 1280,
+                height: 720,
+                refresh: 60
+            })
+        );
+
+        w.handle(Command::RemoveProfile(0));
+
+        assert_eq!(w.state().active_profile, None);
+        assert_eq!(
+            w.res.modes.get(D1).copied(),
+            Some(DisplayMode {
+                width: 1920,
+                height: 1080,
+                refresh: 144
+            })
+        );
+    }
+
+    #[test]
+    fn removing_profile_before_active_keeps_it_active() {
+        let mut w = test_worker();
+        let mut second = w.config.profiles[0].clone();
+        second.name = "Second".into();
+        second.path = r"C:\games\second.exe".into();
+        second.exe = "second".into();
+        second.colors = [(D1.into(), ColorValues::from([(Attr::Saturation, 180)]))].into();
+        w.config.profiles.push(second);
+
+        w.handle(Command::Foreground(fg(r"C:\games\second.exe", "second")));
+        assert_eq!(w.state().active_profile.as_deref(), Some("Second"));
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 180);
+
+        w.handle(Command::RemoveProfile(0));
+
+        assert_eq!(w.state().active_profile.as_deref(), Some("Second"));
+        assert_eq!(w.state().active_index, Some(0));
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 180);
+    }
+
+    #[test]
+    fn removing_inactive_profile_leaves_active_untouched() {
+        let mut w = test_worker();
+        let mut second = w.config.profiles[0].clone();
+        second.name = "Second".into();
+        second.path = r"C:\games\second.exe".into();
+        second.exe = "second".into();
+        w.config.profiles.push(second);
+
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(w.state().active_profile.as_deref(), Some("CS2"));
+
+        w.handle(Command::RemoveProfile(1));
+
+        assert_eq!(w.state().active_profile.as_deref(), Some("CS2"));
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 160);
+    }
 }
