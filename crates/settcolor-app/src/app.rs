@@ -422,7 +422,7 @@ impl App {
             .frame(
                 egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
                     left: 8,
-                    right: 20,
+                    right: 10,
                     top: 8,
                     bottom: 8,
                 }),
@@ -531,6 +531,7 @@ impl App {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(8.0);
                         if widgets::icon_only_button_boxed(
                             ui,
                             Icon::Plus,
@@ -543,9 +544,9 @@ impl App {
                     });
                 });
                 let list_height = ui.available_height().max(80.0);
-                // Reserve a strip for a thinner scrollbar so it never covers the trash button.
-                ui.style_mut().spacing.scroll.floating_allocated_width = 12.0;
-                ui.style_mut().spacing.scroll.bar_width = 6.0;
+                // Thin bar in a reserved strip at the sidebar edge, clear of the trash button.
+                ui.style_mut().spacing.scroll.floating_allocated_width = 8.0;
+                ui.style_mut().spacing.scroll.bar_width = 4.0;
                 egui::ScrollArea::vertical()
                     .id_salt("profiles")
                     .max_height(list_height)
@@ -599,7 +600,7 @@ impl App {
                                         ui.label("•");
                                     }
                                     let selected = self.selection == Selection::Profile(index);
-                                    let width = (ui.available_width() - 34.0).max(40.0);
+                                    let width = (ui.available_width() - 22.0).max(40.0);
                                     let label = ui.add_sized(
                                         [width, 18.0],
                                         egui::SelectableLabel::new(
@@ -625,7 +626,7 @@ impl App {
                     });
                 let rect = ui.max_rect();
                 ui.painter().vline(
-                    rect.right() + 13.5,
+                    rect.right() + 2.5,
                     ui.clip_rect().y_range(),
                     egui::Stroke::new(1.0_f32, Color32::BLACK),
                 );
