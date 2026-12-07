@@ -1,0 +1,31 @@
+[package]
+name = "settcolor-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "settcolor"
+path = "src/main.rs"
+
+[dependencies]
+settcolor-core = { path = "../settcolor-core" }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+egui = "0.31"
+tray-icon = "0.21"
+rfd = "0.15"
+winreg = "0.55"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Security",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_Storage_FileSystem",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Graphics_Gdi",
+] }
+
+[dev-dependencies]
+tempfile = "3"

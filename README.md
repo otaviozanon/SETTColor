@@ -1,0 +1,77 @@
+# SETTColor
+
+Utilitário Windows 64-bit que troca saturação/digital vibrance e, opcionalmente, resolução quando um jogo ganha foco — e restaura tudo ao sair. Reescrita em Rust do [vibranceGUI](https://github.com/juv/vibranceGUI), sem a DLL C++ fechada.
+
+## Status
+
+- **AMD (ADL)**: testado em RX 5700 XT, driver 32.0.21045.29003. Saturação, brilho, contraste e matiz.
+- **NVIDIA (NVAPI direto)**: implementado, **não validado em hardware NVIDIA** nesta máquina. Use [`docs/nvidia-test-checklist.md`](docs/nvidia-test-checklist.md).
+- Um backend por execução. Em máquina híbrida, force `gpu` no config se necessário.
+
+## Requisitos
+
+- Windows 10/11 x64.
+- Driver AMD (ADL) ou NVIDIA (NVAPI).
+- Para compilar: Rust estável com toolchain MSVC.
+
+## Compilar e rodar
+
+```bash
+cargo build --release
+target/release/settcolor.exe
+```
+
+Build de desenvolvimento:
+
+```bash
+cargo run -p settcolor-app
+```
+
+Diagnóstico sem abrir a UI:
+
+```bash
+cargo run -p settcolor-app -- --diagnose
+```
+
+Saída de exemplo:
+
+```
+ADL: ok
+NVAPI: backend indisponível: nvapi64.dll: LoadLibraryExW failed
+2 display(s) via Amd
+Amd  \\.\DISPLAY1  SPRO24  primary=true ...
+```
+
+## Uso
+
+- **Desktop**: valores aplicados quando nenhum perfil está em foco.
+- **Perfis**: escolha o `.exe` (ou um processo em execução). Cada perfil tem valores por monitor.
+- **Saturação/Brilho/Contraste/Matiz**: só aparecem os atributos suportados pela GPU. O botão **Padrão** volta ao valor do driver.
+- **Resolução**: opcional por perfil; aplica no monitor da janela do jogo e restaura ao sair.
+- **Boost** (`Ctrl+Alt+V`): força o perfil Desktop. Ao focar um perfil novamente, o boost reativa.
+- **Bandeja**: fechar a janela esconde; sair só pelo menu da bandeja.
+- **Autostart**: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, sem admin.
+- **Importar vibranceGUI**: lê `%APPDATA%\vibranceGUI\vibranceGUI.ini` + `applicationData.xml`, converte os níveis preservando o neutro e pede confirmação.
+
+## Arquivos
+
+- Config: `%APPDATA%\SETTColor\config.json`
+- Log: `%APPDATA%\SETTColor\settcolor.log`
+- Marcador de import: `%APPDATA%\SETTColor\imported`
+
+## Limitações conhecidas
+
+- NVIDIA brilho/contraste não existe via NVAPI; a UI esconde.
+- HDR não é tratado de forma especial.
+- Fechar o app à força (Task Manager) não restaura a saturação; inicie-o de novo para reaplicar o Desktop.
+- Resolução em fullscreen exclusivo pode ser sobrescrita pelo jogo; a restauração ao sair continua valendo.
+- Um backend por execução (escolha em Configurações, requer reiniciar).
+
+## Estrutura
+
+```
+crates/settcolor-core   # backends, config, perfis, import, resolução, watcher, worker
+crates/settcolor-app    # egui, bandeja, hotkey, autostart, i18n
+```
+
+Licença: não definida.
