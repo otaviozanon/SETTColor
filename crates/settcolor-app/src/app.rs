@@ -922,6 +922,8 @@ impl App {
         egui::Window::new(strings.settings)
             .open(&mut open)
             .resizable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .fixed_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 if ui
                     .checkbox(&mut affect_primary, strings.primary_monitor_only)
@@ -1092,6 +1094,8 @@ impl App {
             .default_size([480.0, 300.0])
             .max_width(480.0)
             .max_height(320.0)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .fixed_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(strings.filter);
