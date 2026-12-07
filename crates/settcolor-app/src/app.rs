@@ -728,6 +728,8 @@ impl App {
         }
 
         ui.horizontal(|ui| {
+            // Same fixed height for both combo boxes regardless of text metrics.
+            ui.spacing_mut().interact_size.y = 24.0;
             if let ProfileRef::Index(index) = target {
                 if let Some(current_mode) = self.state.config.profiles[index].resolution {
                     let mut selected_mode = current_mode;
