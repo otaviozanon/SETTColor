@@ -970,7 +970,15 @@ impl App {
                                 .small()
                                 .color(theme::GOLD),
                         );
-                        if ui.button(strings.restart_now).clicked() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(strings.restart_now).color(Color32::BLACK),
+                                )
+                                .fill(theme::GOLD),
+                            )
+                            .clicked()
+                        {
                             self.restart_app(ctx);
                         }
                     });
@@ -1055,7 +1063,9 @@ impl App {
         let mut add: Option<String> = None;
         egui::Window::new(strings.select_process)
             .open(&mut open)
-            .default_size([520.0, 300.0])
+            .default_size([480.0, 300.0])
+            .max_width(480.0)
+            .max_height(320.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(strings.filter);
@@ -1081,7 +1091,12 @@ impl App {
                                     add = Some(process.path.clone());
                                 }
                                 ui.label(&process.name);
-                                ui.label(RichText::new(&process.path).small().color(Color32::GRAY));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&process.path).small().color(Color32::GRAY),
+                                    )
+                                    .truncate(),
+                                );
                             });
                         }
                     });
