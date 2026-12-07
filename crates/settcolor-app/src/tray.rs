@@ -7,19 +7,16 @@ pub struct Tray {
     pub _icon: TrayIcon,
     pub show: MenuItem,
     pub boost: MenuItem,
-    pub autostart: MenuItem,
     pub quit: MenuItem,
 }
 
 pub fn create(strings: &Strings) -> Option<Tray> {
     let menu = Menu::new();
     let show = MenuItem::new(strings.show, true, None);
-    let boost = MenuItem::new(strings.boost_on, true, None);
-    let autostart = MenuItem::new(strings.autostart, true, None);
+    let boost = MenuItem::new(strings.tray_boost_on, true, None);
     let quit = MenuItem::new(strings.quit, true, None);
     menu.append(&show).ok()?;
     menu.append(&boost).ok()?;
-    menu.append(&autostart).ok()?;
     menu.append(&quit).ok()?;
 
     let icon = Icon::from_rgba(branding::icon_rgba(32), 32, 32).ok()?;
@@ -33,7 +30,6 @@ pub fn create(strings: &Strings) -> Option<Tray> {
         _icon: tray,
         show,
         boost,
-        autostart,
         quit,
     })
 }

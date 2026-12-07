@@ -8,6 +8,7 @@ use crate::tray::{self, Tray};
 use crate::widgets::{self, Icon};
 use eframe::egui;
 use egui::{Color32, RichText};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use settcolor_core::config::{Config, Language, Profile};
 use settcolor_core::import;
 use settcolor_core::model::{ALL_ATTRS, Attr, Display, DisplayMode};
@@ -60,6 +61,8 @@ pub struct App {
     pub confirm_remove: Option<usize>,
     pub selected_monitor: usize,
     pub tray: Option<Tray>,
+    pub tray_events: Receiver<tray_icon::menu::MenuEvent>,
+    pub tray_clicks: Receiver<tray_icon::TrayIconEvent>,
     pub modes: HashMap<String, Vec<DisplayMode>>,
     pub icons: HashMap<String, Option<egui::TextureHandle>>,
     pub local_warning: Option<String>,
@@ -86,6 +89,14 @@ impl App {
         let language = i18n::resolve_language(config.language);
         let strings = i18n::resolve(language);
         let tray = tray::create(strings);
+        let (tray_tx, tray_events) = std::sync::mpsc::channel();
+        tray_icon::menu::MenuEvent::set_event_handler(Some(move |event| {
+            let _ = tray_tx.send(event);
+        }));
+        let (click_tx, tray_clicks) = std::sync::mpsc::channel();
+        tray_icon::TrayIconEvent::set_event_handler(Some(move |event| {
+            let _ = click_tx.send(event);
+        }));
 
         let state = AppState {
             displays: Vec::new(),
@@ -118,6 +129,8 @@ impl App {
             confirm_remove: None,
             selected_monitor: 0,
             tray,
+            tray_events,
+            tray_clicks,
             modes: HashMap::new(),
             icons: HashMap::new(),
             local_warning: None,
@@ -150,9 +163,9 @@ impl App {
             if let Some(tray) = &self.tray {
                 let _ = tray._icon.set_tooltip(Some(self.tooltip()));
                 tray.boost.set_text(if self.state.boost {
-                    self.strings.boost_on
+                    self.strings.tray_boost_on
                 } else {
-                    self.strings.boost_off
+                    self.strings.tray_boost_off
                 });
             }
         }
@@ -232,17 +245,29 @@ impl App {
         let Some(tray) = &self.tray else { return };
         let show_id = tray.show.id().clone();
         let boost_id = tray.boost.id().clone();
-        let autostart_id = tray.autostart.id().clone();
         let quit_id = tray.quit.id().clone();
-        while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
+        while let Ok(event) = self.tray_events.try_recv() {
             if event.id == show_id {
                 self.show_window(ctx);
             } else if event.id == boost_id {
                 self.send(Command::ToggleBoost);
-            } else if event.id == autostart_id {
-                self.toggle_autostart();
             } else if event.id == quit_id {
                 self.request_quit(ctx);
+            }
+        }
+
+        while let Ok(event) = self.tray_clicks.try_recv() {
+            match event {
+                tray_icon::TrayIconEvent::Click {
+                    button: tray_icon::MouseButton::Left,
+                    button_state: tray_icon::MouseButtonState::Up,
+                    ..
+                }
+                | tray_icon::TrayIconEvent::DoubleClick {
+                    button: tray_icon::MouseButton::Left,
+                    ..
+                } => self.show_window(ctx),
+                _ => {}
             }
         }
     }
@@ -262,7 +287,18 @@ impl App {
         self.quit_requested = true;
         self.send(Command::Shutdown);
         std::thread::sleep(std::time::Duration::from_millis(250));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if self.hwnd != 0 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(windows::Win32::Foundation::HWND(self.hwnd as *mut _)),
+                    windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+            }
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     fn restart_app(&mut self, ctx: &egui::Context) {
@@ -291,20 +327,6 @@ impl App {
             Err(e) => {
                 self.local_warning = Some(format!("Reiniciar: {e}"));
                 logging::log(&format!("restart: {e}"));
-            }
-        }
-    }
-
-    fn toggle_autostart(&mut self) {
-        let enabled = !autostart::is_enabled();
-        match autostart::set_enabled(enabled) {
-            Ok(()) => {
-                self.state.config.autostart = enabled;
-                self.send(Command::SetAutostart(enabled));
-            }
-            Err(e) => {
-                self.local_warning = Some(format!("Autostart: {e}"));
-                logging::log(&format!("autostart: {e}"));
             }
         }
     }
@@ -1286,21 +1308,16 @@ fn format_hotkey(modifiers: &egui::Modifiers, key: egui::Key) -> Option<String> 
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.poll_state();
         self.poll_tray(ctx);
         self.handle_close(ctx);
         self.maybe_offer_import();
 
         if self.hwnd == 0 {
-            unsafe {
-                if let Ok(hwnd) = windows::Win32::UI::WindowsAndMessaging::FindWindowW(
-                    windows::core::PCWSTR::null(),
-                    windows::core::w!("SETTColor"),
-                ) {
-                    if !hwnd.0.is_null() {
-                        self.hwnd = hwnd.0 as isize;
-                    }
+            if let Ok(handle) = frame.window_handle() {
+                if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+                    self.hwnd = win32.hwnd.get() as isize;
                 }
             }
         }
@@ -1312,6 +1329,7 @@ impl eframe::App for App {
                 self.hidden = true;
             }
         }
+
         if self.hidden {
             ctx.request_repaint_after(std::time::Duration::from_millis(400));
         }
