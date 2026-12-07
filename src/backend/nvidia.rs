@@ -79,13 +79,14 @@ impl NvStatus {
 
 type QueryInterface = unsafe extern "system" fn(u32) -> *mut c_void;
 type Initialize = unsafe extern "system" fn() -> i32;
-type EnumDisplay = unsafe extern "system" fn(u32, *mut i32) -> i32;
-type AssociatedDisplayName = unsafe extern "system" fn(i32, *mut c_char) -> i32;
-type AssociatedOutput = unsafe extern "system" fn(i32, *mut u32) -> i32;
-type GetDvc = unsafe extern "system" fn(i32, u32, *mut DvcInfo) -> i32;
-type SetDvc = unsafe extern "system" fn(i32, u32, *const DvcInfo) -> i32;
-type GetHue = unsafe extern "system" fn(i32, u32, *mut HueInfo) -> i32;
-type SetHue = unsafe extern "system" fn(i32, u32, i32) -> i32;
+// NvDisplayHandle is an opaque pointer (NV_DECLARE_HANDLE), 8 bytes on x64.
+type EnumDisplay = unsafe extern "system" fn(u32, *mut usize) -> i32;
+type AssociatedDisplayName = unsafe extern "system" fn(usize, *mut c_char) -> i32;
+type AssociatedOutput = unsafe extern "system" fn(usize, *mut u32) -> i32;
+type GetDvc = unsafe extern "system" fn(usize, u32, *mut DvcInfo) -> i32;
+type SetDvc = unsafe extern "system" fn(usize, u32, *const DvcInfo) -> i32;
+type GetHue = unsafe extern "system" fn(usize, u32, *mut HueInfo) -> i32;
+type SetHue = unsafe extern "system" fn(usize, u32, i32) -> i32;
 
 pub struct NvidiaBackend {
     _library: Library,
@@ -99,7 +100,7 @@ pub struct NvidiaBackend {
 struct NvDisplay {
     device: String,
     name: String,
-    handle: i32,
+    handle: usize,
     output: u32,
     dvc: Option<DvcInfo>,
     hue: Option<HueInfo>,
@@ -150,7 +151,7 @@ impl NvidiaBackend {
             let mut displays = Vec::new();
             let mut index = 0u32;
             loop {
-                let mut handle = 0i32;
+                let mut handle = 0usize;
                 let status = enum_display(index, &mut handle);
                 match NvStatus::from_code(status) {
                     NvStatus::Ok => {}
@@ -296,23 +297,21 @@ impl ColorBackend for NvidiaBackend {
     fn get(&mut self, device: &str) -> Result<ColorValues> {
         let display = self.find(device)?;
         let mut values = ColorValues::new();
-        if let Some(info) = display.dvc {
+        if display.dvc.is_some() {
             let mut current = DvcInfo::new();
             let status = unsafe { (self.get_dvc)(display.handle, display.output, &mut current) };
             if status != NVAPI_OK {
                 return Err(BackendError::Call("NvAPI_GetDVCInfoEx", status));
             }
             values.insert(Attr::Saturation, current.current);
-            let _ = info;
         }
-        if let Some(info) = display.hue {
+        if display.hue.is_some() {
             let mut current = HueInfo::new();
             let status = unsafe { (self.get_hue)(display.handle, display.output, &mut current) };
             if status != NVAPI_OK {
                 return Err(BackendError::Call("NvAPI_GetHUEInfo", status));
             }
             values.insert(Attr::Hue, current.current);
-            let _ = info;
         }
         Ok(values)
     }

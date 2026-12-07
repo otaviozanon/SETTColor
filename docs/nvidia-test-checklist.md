@@ -2,6 +2,19 @@
 
 Rodar em máquina com GPU NVIDIA e `nvapi64.dll` presente.
 
+## Auditoria sem hardware (já feita)
+
+Conferido contra `nvapi.h`/`nvapi_interface.h` oficiais e o wrapper NvAPIWrapper:
+
+- IDs de função batem: `Initialize`, `EnumNvidiaDisplayHandle`, `GetAssociatedNvidiaDisplayName`, `GetAssociatedDisplayOutputId`, `GetDVCInfoEx`, `SetDVCLevelEx`, `GetHUEInfo`, `SetHUEAngle`.
+- `NV_DVC_INFO_EX`: versão 1, 20 bytes (version + current/min/max/default).
+- `NV_HUE_INFO`: versão 1, 12 bytes (version + current/default).
+- Códigos de status (-6, -7, -8) batem com o header.
+- **Corrigido:** `NvDisplayHandle` é ponteiro opaco de 8 bytes (`NV_DECLARE_HANDLE`), não `int`. O backend usava `i32`, o que corrompia a pilha no enum e passava handle truncado nas chamadas.
+- `NvAPI_GetAssociatedNvidiaDisplayName` retorna `\\.\DISPLAYn`, confirmado.
+
+Ainda falta o teste em hardware real.
+
 ## Inicialização
 
 - [ ] `settcolor.exe --diagnose` mostra `NVAPI: ok`
