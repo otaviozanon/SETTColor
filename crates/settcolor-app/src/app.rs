@@ -65,6 +65,9 @@ pub struct App {
     pub local_warning: Option<String>,
     pub capturing_hotkey: Option<HotkeySlot>,
     pub hotkeys_changed: bool,
+    pub hwnd: isize,
+    pub window_pos: Option<(i32, i32)>,
+    pub window_style: Option<isize>,
 }
 
 impl App {
@@ -120,6 +123,9 @@ impl App {
             local_warning: None,
             capturing_hotkey: None,
             hotkeys_changed: false,
+            hwnd: 0,
+            window_pos: None,
+            window_style: None,
         }
     }
 
@@ -159,6 +165,69 @@ impl App {
         }
     }
 
+    fn hide_window(&mut self) {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW,
+            WS_EX_TOOLWINDOW,
+        };
+        if self.hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = HWND(self.hwnd as *mut _);
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_ok() {
+                self.window_pos = Some((rect.left, rect.top));
+            }
+            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            self.window_style = Some(current);
+            let style = (current | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    fn show_window(&mut self, ctx: &egui::Context) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        };
+        if self.hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = HWND(self.hwnd as *mut _);
+            let (x, y) = self.window_pos.unwrap_or((100, 100));
+            if let Some(style) = self.window_style.take() {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        self.hidden = false;
+        ctx.request_repaint();
+    }
+
     fn poll_tray(&mut self, ctx: &egui::Context) {
         let Some(tray) = &self.tray else { return };
         let show_id = tray.show.id().clone();
@@ -167,9 +236,7 @@ impl App {
         let quit_id = tray.quit.id().clone();
         while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
             if event.id == show_id {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                self.hidden = false;
+                self.show_window(ctx);
             } else if event.id == boost_id {
                 self.send(Command::ToggleBoost);
             } else if event.id == autostart_id {
@@ -183,7 +250,7 @@ impl App {
     fn handle_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.hide_window();
             self.hidden = true;
         }
     }
@@ -754,7 +821,7 @@ impl App {
                         );
                         let slider_changed = ui
                             .scope(|ui| {
-                                ui.spacing_mut().interact_size.y = 16.0;
+                                ui.spacing_mut().interact_size.y = 14.0;
                                 ui.add(
                                     egui::Slider::new(&mut value, range.min..=range.max)
                                         .step_by(range.step.max(1) as f64)
@@ -1225,10 +1292,23 @@ impl eframe::App for App {
         self.handle_close(ctx);
         self.maybe_offer_import();
 
+        if self.hwnd == 0 {
+            unsafe {
+                if let Ok(hwnd) = windows::Win32::UI::WindowsAndMessaging::FindWindowW(
+                    windows::core::PCWSTR::null(),
+                    windows::core::w!("SETTColor"),
+                ) {
+                    if !hwnd.0.is_null() {
+                        self.hwnd = hwnd.0 as isize;
+                    }
+                }
+            }
+        }
+
         if self.first_frame {
             self.first_frame = false;
             if self.start_hidden {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.hide_window();
                 self.hidden = true;
             }
         }
