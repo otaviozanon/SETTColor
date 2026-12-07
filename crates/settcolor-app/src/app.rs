@@ -361,7 +361,7 @@ impl App {
                     });
                 });
                 let (status, status_color) = if !self.state.boost {
-                    (strings.paused.to_string(), Color32::YELLOW)
+                    (strings.paused.to_string(), theme::GOLD)
                 } else if let Some(name) = &self.state.active_profile {
                     (
                         format!("{}: {}", strings.active_profile, name),
@@ -375,9 +375,8 @@ impl App {
                     ui.label(RichText::new("·").small().color(Color32::GRAY));
                     ui.label(RichText::new(status).small().color(status_color));
                 });
-                ui.add_space(4.0);
-                ui.separator();
                 ui.add_space(2.0);
+                ui.separator();
                 ui.label(
                     RichText::new(strings.general.to_uppercase())
                         .small()
@@ -392,7 +391,7 @@ impl App {
                 {
                     self.selection = Selection::Desktop;
                 }
-                ui.add_space(6.0);
+                ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(strings.profiles.to_uppercase())
@@ -405,12 +404,12 @@ impl App {
                         }
                     });
                 });
-                let list_height = (ui.available_height() - 70.0).max(80.0);
+                let list_height = (ui.available_height() - 82.0).max(80.0);
                 egui::ScrollArea::vertical()
                     .id_salt("profiles")
                     .max_height(list_height)
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = 1.0;
                         if self.state.config.profiles.is_empty() {
                             ui.label(
                                 RichText::new(strings.no_profiles)
@@ -440,40 +439,42 @@ impl App {
                                 if let Some(texture) = icon {
                                     ui.add(
                                         egui::Image::new(&texture)
-                                            .fit_to_exact_size(egui::vec2(18.0, 18.0)),
+                                            .fit_to_exact_size(egui::vec2(16.0, 16.0)),
                                     );
                                 } else if missing {
                                     let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(18.0, 18.0),
+                                        egui::vec2(16.0, 16.0),
                                         egui::Sense::hover(),
                                     );
                                     widgets::paint_icon(
                                         ui.painter(),
-                                        rect.shrink(2.0),
+                                        rect.shrink(1.0),
                                         Icon::Warning,
-                                        Color32::YELLOW,
+                                        theme::GOLD,
                                     );
                                 } else {
                                     ui.label("•");
                                 }
-                                if ui
-                                    .selectable_label(
-                                        self.selection == Selection::Profile(index),
-                                        name,
-                                    )
-                                    .clicked()
-                                {
+                                let selected = self.selection == Selection::Profile(index);
+                                let width = (ui.available_width() - 20.0).max(40.0);
+                                let label = ui.add_sized(
+                                    [width, 18.0],
+                                    egui::SelectableLabel::new(selected, name),
+                                );
+                                if label.clicked() {
                                     self.selection = Selection::Profile(index);
+                                }
+                                if widgets::icon_only_button(ui, Icon::Trash, strings.remove) {
+                                    self.confirm_remove = Some(index);
                                 }
                             });
                         }
                     });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     if widgets::icon_button(ui, Icon::Settings, strings.settings) {
                         self.show_settings = true;
                     }
-                    ui.separator();
                     if widgets::icon_button(ui, Icon::List, strings.processes) {
                         self.refresh_processes();
                         self.show_processes = true;
@@ -496,14 +497,14 @@ impl App {
                                 egui::vec2(14.0, 14.0),
                             ),
                             Icon::Warning,
-                            Color32::YELLOW,
+                            theme::GOLD,
                         );
                         ui.painter().text(
                             egui::pos2(rect.min.x + 22.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             format!("{} ({})", strings.warnings, count),
                             egui::FontId::proportional(11.0),
-                            Color32::YELLOW,
+                            theme::GOLD,
                         );
                     }
                 });
@@ -527,7 +528,7 @@ impl App {
                         return;
                     }
                     if !self.state.hotkey_ok {
-                        ui.label(RichText::new(self.strings.hotkey_failed).color(Color32::YELLOW));
+                        ui.label(RichText::new(self.strings.hotkey_failed).color(theme::GOLD));
                     }
                     match self.selection {
                         Selection::Desktop => self.editor(ui, ProfileRef::Desktop),
@@ -553,16 +554,9 @@ impl App {
             }
         };
 
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.heading(&name);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if matches!(target, ProfileRef::Index(_)) && ui.button(strings.remove).clicked() {
-                    if let ProfileRef::Index(index) = target {
-                        self.confirm_remove = Some(index);
-                    }
-                }
-            });
         });
         if let ProfileRef::Index(index) = target {
             let missing = !Path::new(&path).exists();
@@ -570,10 +564,10 @@ impl App {
                 if missing {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                    widgets::paint_icon(ui.painter(), rect, Icon::Warning, Color32::YELLOW);
+                    widgets::paint_icon(ui.painter(), rect, Icon::Warning, theme::GOLD);
                 }
                 ui.label(RichText::new(path.clone()).small().color(if missing {
-                    Color32::YELLOW
+                    theme::GOLD
                 } else {
                     Color32::GRAY
                 }));
@@ -643,7 +637,16 @@ impl App {
                 continue;
             };
             let fallback = match target {
-                ProfileRef::Desktop => current.get(&attr).copied().unwrap_or(range.default),
+                ProfileRef::Desktop => self
+                    .state
+                    .config
+                    .desktop
+                    .colors
+                    .get(&device)
+                    .and_then(|values| values.get(&attr))
+                    .copied()
+                    .or_else(|| current.get(&attr).copied())
+                    .unwrap_or(range.default),
                 ProfileRef::Index(index) => self
                     .state
                     .config
@@ -756,7 +759,7 @@ impl App {
             ui.add_space(12.0);
             ui.separator();
             for warning in &self.state.warnings {
-                ui.label(RichText::new(format!("(!) {warning}")).color(Color32::YELLOW));
+                ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
             }
         }
     }
@@ -836,7 +839,7 @@ impl App {
                     ui.label(
                         RichText::new(strings.restart_to_apply)
                             .small()
-                            .color(Color32::YELLOW),
+                            .color(theme::GOLD),
                     );
                 }
                 ui.separator();
@@ -844,7 +847,7 @@ impl App {
                     self.preview_import();
                 }
                 if let Some(warning) = &self.local_warning {
-                    ui.label(RichText::new(format!("(!) {warning}")).color(Color32::YELLOW));
+                    ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
                 }
             });
         self.show_settings = open;
@@ -947,13 +950,25 @@ impl App {
         let mut open = true;
         let mut confirm = false;
         let mut cancel = false;
+        let profile_name = self
+            .confirm_remove
+            .and_then(|index| self.state.config.profiles.get(index))
+            .map(|profile| profile.name.clone())
+            .unwrap_or_default();
         egui::Window::new(strings.remove)
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label(strings.remove);
+                ui.label(strings.remove_question);
+                if !profile_name.is_empty() {
+                    ui.label(RichText::new(&profile_name).strong());
+                }
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button(strings.remove).clicked() {
+                    let remove =
+                        egui::Button::new(RichText::new(strings.remove).color(Color32::WHITE))
+                            .fill(theme::DANGER);
+                    if ui.add(remove).clicked() {
                         confirm = true;
                     }
                     if ui.button(strings.cancel).clicked() {

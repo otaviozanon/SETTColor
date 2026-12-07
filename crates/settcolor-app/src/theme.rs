@@ -2,6 +2,9 @@ use eframe::egui;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke};
 
 pub const ACCENT: Color32 = Color32::from_rgb(76, 141, 255);
+pub const DANGER: Color32 = Color32::from_rgb(248, 81, 73);
+pub const MUTED: Color32 = Color32::from_rgb(139, 148, 158);
+pub const GOLD: Color32 = Color32::from_rgb(212, 175, 55);
 
 pub fn install(ctx: &egui::Context) {
     install_fonts(ctx);

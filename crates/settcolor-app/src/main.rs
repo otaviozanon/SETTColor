@@ -2,6 +2,7 @@
 
 mod app;
 mod autostart;
+mod branding;
 mod i18n;
 mod icons;
 mod logging;
@@ -130,9 +131,9 @@ fn main() -> eframe::Result<()> {
     let config_path = config::config_path();
     let app_title = "SETTColor";
     let window_icon = eframe::egui::IconData {
-        rgba: tray::icon_rgba(),
-        width: 32,
-        height: 32,
+        rgba: branding::icon_rgba(64),
+        width: 64,
+        height: 64,
     };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()

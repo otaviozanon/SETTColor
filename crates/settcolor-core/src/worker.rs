@@ -99,6 +99,10 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
             warnings: Vec::new(),
             dirty: false,
         })
+        .map(|mut worker| {
+            worker.apply_desktop();
+            worker
+        })
     }
 
     pub fn take_dirty(&mut self) -> bool {
