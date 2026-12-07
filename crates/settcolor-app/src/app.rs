@@ -4,7 +4,7 @@ use crate::icons;
 use crate::logging;
 use crate::processes::{self, ProcessEntry};
 use crate::theme;
-use crate::tray::{self, Tray};
+use crate::tray::{self, TrayAction};
 use crate::widgets::{self, Icon};
 use eframe::egui;
 use egui::{Color32, RichText};
@@ -60,9 +60,7 @@ pub struct App {
     pub import_checked: bool,
     pub confirm_remove: Option<usize>,
     pub selected_monitor: usize,
-    pub tray: Option<Tray>,
-    pub tray_events: Receiver<tray_icon::menu::MenuEvent>,
-    pub tray_clicks: Receiver<tray_icon::TrayIconEvent>,
+    pub tray_events: Receiver<TrayAction>,
     pub modes: HashMap<String, Vec<DisplayMode>>,
     pub icons: HashMap<String, Option<egui::TextureHandle>>,
     pub local_warning: Option<String>,
@@ -88,15 +86,10 @@ impl App {
 
         let language = i18n::resolve_language(config.language);
         let strings = i18n::resolve(language);
-        let tray = tray::create(strings);
         let (tray_tx, tray_events) = std::sync::mpsc::channel();
-        tray_icon::menu::MenuEvent::set_event_handler(Some(move |event| {
-            let _ = tray_tx.send(event);
-        }));
-        let (click_tx, tray_clicks) = std::sync::mpsc::channel();
-        tray_icon::TrayIconEvent::set_event_handler(Some(move |event| {
-            let _ = click_tx.send(event);
-        }));
+        if let Err(e) = tray::spawn(tray_tx, cc.egui_ctx.clone(), strings.show, strings.quit) {
+            logging::log(&format!("tray: {e}"));
+        }
 
         let state = AppState {
             displays: Vec::new(),
@@ -128,9 +121,7 @@ impl App {
             import_checked: false,
             confirm_remove: None,
             selected_monitor: 0,
-            tray,
             tray_events,
-            tray_clicks,
             modes: HashMap::new(),
             icons: HashMap::new(),
             local_warning: None,
@@ -160,21 +151,6 @@ impl App {
             if self.selected_monitor >= self.state.displays.len() {
                 self.selected_monitor = 0;
             }
-            if let Some(tray) = &self.tray {
-                let _ = tray._icon.set_tooltip(Some(self.tooltip()));
-                tray.boost.set_text(if self.state.boost {
-                    self.strings.tray_boost_on
-                } else {
-                    self.strings.tray_boost_off
-                });
-            }
-        }
-    }
-
-    fn tooltip(&self) -> String {
-        match &self.state.active_profile {
-            Some(name) => format!("SETTColor — {}", name),
-            None => "SETTColor".to_string(),
         }
     }
 
@@ -242,32 +218,10 @@ impl App {
     }
 
     fn poll_tray(&mut self, ctx: &egui::Context) {
-        let Some(tray) = &self.tray else { return };
-        let show_id = tray.show.id().clone();
-        let boost_id = tray.boost.id().clone();
-        let quit_id = tray.quit.id().clone();
-        while let Ok(event) = self.tray_events.try_recv() {
-            if event.id == show_id {
-                self.show_window(ctx);
-            } else if event.id == boost_id {
-                self.send(Command::ToggleBoost);
-            } else if event.id == quit_id {
-                self.request_quit(ctx);
-            }
-        }
-
-        while let Ok(event) = self.tray_clicks.try_recv() {
-            match event {
-                tray_icon::TrayIconEvent::Click {
-                    button: tray_icon::MouseButton::Left,
-                    button_state: tray_icon::MouseButtonState::Up,
-                    ..
-                }
-                | tray_icon::TrayIconEvent::DoubleClick {
-                    button: tray_icon::MouseButton::Left,
-                    ..
-                } => self.show_window(ctx),
-                _ => {}
+        while let Ok(action) = self.tray_events.try_recv() {
+            match action {
+                TrayAction::Show => self.show_window(ctx),
+                TrayAction::Quit => self.request_quit(ctx),
             }
         }
     }

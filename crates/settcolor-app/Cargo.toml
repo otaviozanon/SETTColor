@@ -11,7 +11,6 @@ path = "src/main.rs"
 settcolor-core = { path = "../settcolor-core" }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
 egui = "0.31"
-tray-icon = "0.21"
 rfd = "0.15"
 raw-window-handle = "0.6"
 winreg = "0.55"
@@ -22,6 +21,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_System_Console",
+  "Win32_System_LibraryLoader",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_Storage_FileSystem",
   "Win32_UI_Shell",
