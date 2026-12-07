@@ -149,6 +149,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([600.0, 360.0])
             .with_min_inner_size([600.0, 360.0])
             .with_resizable(false)
+            .with_maximize_button(false)
             .with_title(app_title)
             .with_icon(window_icon),
         ..Default::default()
