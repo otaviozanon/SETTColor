@@ -51,7 +51,7 @@ Amd  \\.\DISPLAY1  SPRO24  primary=true ...
 - **Saturação/Brilho/Contraste/Matiz**: só aparecem os atributos suportados pela GPU. O botão **Padrão** volta ao valor do driver.
 - **Resolução**: opcional por perfil; aplica no monitor da janela do jogo e restaura ao sair.
 - **Perfis ON/OFF** (`Ctrl+Alt+V`): quando OFF, mantém o perfil Desktop aplicado até você focar um jogo novamente.
-- **Trocar de perfil** (`Ctrl+Alt+C`): passa para o próximo perfil da lista. Ambos os atalhos podem ser alterados em Configurações (aplicam após reiniciar).
+- **Trocar de perfil** (`Ctrl+Alt+C`): passa para o próximo perfil da lista. Ambos os atalhos podem ser alterados em Configurações, inclusive F1–F12 sozinhos; use **Reiniciar agora** para aplicar.
 - **Bandeja**: fechar a janela esconde; sair só pelo menu da bandeja.
 - **Autostart**: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, sem admin.
 - **Importação na primeira execução:** se encontrar `vibranceGUI.ini` + `applicationData.xml`, oferece converter os perfis. Não há mais botão manual.

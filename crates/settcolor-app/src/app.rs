@@ -198,6 +198,36 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
+    fn restart_app(&mut self, ctx: &egui::Context) {
+        use std::os::windows::process::CommandExt;
+
+        let Ok(exe) = std::env::current_exe() else {
+            self.local_warning = Some("Não foi possível localizar o executável.".into());
+            return;
+        };
+        let command = format!(
+            "ping 127.0.0.1 -n 3 >nul & start \"\" \"{}\"",
+            exe.display()
+        );
+        let spawned = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg(command)
+            .creation_flags(0x08000000)
+            .spawn();
+        match spawned {
+            Ok(_) => {
+                self.send(Command::Shutdown);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                self.quit_requested = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                self.local_warning = Some(format!("Reiniciar: {e}"));
+                logging::log(&format!("restart: {e}"));
+            }
+        }
+    }
+
     fn toggle_autostart(&mut self) {
         let enabled = !autostart::is_enabled();
         match autostart::set_enabled(enabled) {
@@ -344,13 +374,13 @@ impl App {
     fn sidebar(&mut self, ctx: &egui::Context) {
         let strings = self.strings;
         egui::SidePanel::left("sidebar")
-            .exact_width(240.0)
+            .exact_width(200.0)
             .resizable(false)
             .show_separator_line(false)
             .frame(
                 egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
                     left: 8,
-                    right: 14,
+                    right: 20,
                     top: 8,
                     bottom: 8,
                 }),
@@ -432,7 +462,6 @@ impl App {
                     .id_salt("profiles")
                     .max_height(list_height)
                     .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width() - 8.0);
                         ui.spacing_mut().item_spacing.y = 1.0;
                         if self.state.config.profiles.is_empty() {
                             ui.label(
@@ -485,7 +514,10 @@ impl App {
                                     let width = (ui.available_width() - 24.0).max(40.0);
                                     let label = ui.add_sized(
                                         [width, 18.0],
-                                        egui::SelectableLabel::new(selected, name),
+                                        egui::SelectableLabel::new(
+                                            selected,
+                                            RichText::new(name.to_uppercase()).size(12.0),
+                                        ),
                                     );
                                     if label.clicked() {
                                         self.selection = Selection::Profile(index);
@@ -932,11 +964,16 @@ impl App {
                 self.hotkey_row(ui, HotkeySlot::Toggle, strings.hotkey_toggle_label);
                 self.hotkey_row(ui, HotkeySlot::Cycle, strings.hotkey_cycle_label);
                 if self.hotkeys_changed {
-                    ui.label(
-                        RichText::new(strings.restart_to_apply)
-                            .small()
-                            .color(theme::GOLD),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(strings.restart_to_apply)
+                                .small()
+                                .color(theme::GOLD),
+                        );
+                        if ui.button(strings.restart_now).clicked() {
+                            self.restart_app(ctx);
+                        }
+                    });
                 }
                 if let Some(warning) = &self.local_warning {
                     ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
@@ -1018,7 +1055,7 @@ impl App {
         let mut add: Option<String> = None;
         egui::Window::new(strings.select_process)
             .open(&mut open)
-            .default_size([560.0, 360.0])
+            .default_size([520.0, 300.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(strings.filter);
@@ -1144,6 +1181,18 @@ impl App {
 }
 
 fn format_hotkey(modifiers: &egui::Modifiers, key: egui::Key) -> Option<String> {
+    let name = key.name();
+    let allowed = (name.len() == 1 && name.chars().all(|ch| ch.is_ascii_alphanumeric()))
+        || (name.starts_with('F')
+            && name[1..]
+                .parse::<u8>()
+                .map(|n| (1..=12).contains(&n))
+                .unwrap_or(false))
+        || name == "Space";
+    if !allowed {
+        return None;
+    }
+
     let mut parts = Vec::new();
     if modifiers.ctrl || modifiers.command {
         parts.push("Ctrl");
@@ -1154,19 +1203,8 @@ fn format_hotkey(modifiers: &egui::Modifiers, key: egui::Key) -> Option<String> 
     if modifiers.shift {
         parts.push("Shift");
     }
-    if parts.is_empty() {
-        return None;
-    }
-
-    let name = key.name();
-    let allowed = (name.len() == 1 && name.chars().all(|ch| ch.is_ascii_alphanumeric()))
-        || (name.starts_with('F')
-            && name[1..]
-                .parse::<u8>()
-                .map(|n| (1..=12).contains(&n))
-                .unwrap_or(false))
-        || name == "Space";
-    if !allowed {
+    let is_function_key = name.starts_with('F') && name[1..].parse::<u8>().is_ok();
+    if parts.is_empty() && !is_function_key {
         return None;
     }
     parts.push(name);
