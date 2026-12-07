@@ -21,8 +21,8 @@ pub fn install(ctx: &egui::Context) {
     visuals.window_corner_radius = CornerRadius::same(8);
     visuals.menu_corner_radius = CornerRadius::same(8);
     visuals.hyperlink_color = ACCENT;
-    visuals.selection.bg_fill = Color32::from_rgb(110, 86, 24);
-    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.selection.bg_fill = Color32::from_rgb(212, 175, 55);
+    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(24, 20, 8));
 
     visuals.widgets.noninteractive.bg_fill = visuals.panel_fill;
     visuals.widgets.noninteractive.fg_stroke =
@@ -53,7 +53,7 @@ pub fn install(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(8.0, 5.0);
     style.spacing.button_padding = egui::vec2(9.0, 4.0);
     style.spacing.interact_size = egui::vec2(24.0, 22.0);
-    style.spacing.slider_width = 170.0;
+    style.spacing.slider_width = 150.0;
     style.spacing.slider_rail_height = 4.0;
     style.spacing.indent = 14.0;
     style.spacing.combo_width = 120.0;

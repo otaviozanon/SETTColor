@@ -10,7 +10,7 @@ use eframe::egui;
 use egui::{Color32, RichText};
 use settcolor_core::config::{Config, Language, Profile};
 use settcolor_core::import;
-use settcolor_core::model::{ALL_ATTRS, Attr, DisplayMode};
+use settcolor_core::model::{ALL_ATTRS, Attr, Display, DisplayMode};
 use settcolor_core::resolution::Win32Resolution;
 use settcolor_core::worker::{AppState, Command, ProfileRef};
 use std::collections::HashMap;
@@ -598,6 +598,22 @@ impl App {
             if !self.state.hotkey_ok {
                 ui.label(RichText::new(self.strings.hotkey_failed).color(theme::GOLD));
             }
+            if self
+                .state
+                .displays
+                .iter()
+                .any(|display| display.display.primary)
+            {
+                egui::TopBottomPanel::bottom("primary_legend").show_inside(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(self.strings.primary_legend)
+                                .small()
+                                .color(theme::MUTED),
+                        );
+                    });
+                });
+            }
             match self.selection {
                 Selection::Desktop => self.editor(ui, ProfileRef::Desktop),
                 Selection::Profile(index) => {
@@ -666,52 +682,16 @@ impl App {
         let mut order: Vec<usize> = (0..displays.len()).collect();
         order.sort_by_key(|&index| !displays[index].display.primary);
         let mut selected = self.selected_monitor.min(displays.len() - 1);
-
-        egui::Frame::new()
-            .fill(Color32::from_rgb(24, 26, 32))
-            .inner_margin(egui::Margin::symmetric(0, 4))
-            .show(ui, |ui| {
-                if displays.len() > 1 {
-                    let gap = 8.0;
-                    let width = ((ui.available_width() - gap * (displays.len() as f32 - 1.0))
-                        / displays.len() as f32)
-                        .max(110.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        for &index in &order {
-                            let display = &displays[index].display;
-                            let label = if display.primary {
-                                format!(
-                                    "{} {} · {} ({})",
-                                    strings.monitor,
-                                    index + 1,
-                                    display.name,
-                                    strings.primary
-                                )
-                            } else {
-                                format!("{} {} · {}", strings.monitor, index + 1, display.name)
-                            };
-                            let response = ui.add_sized(
-                                [width, 24.0],
-                                egui::SelectableLabel::new(
-                                    selected == index,
-                                    RichText::new(label).size(12.0),
-                                ),
-                            );
-                            if response.clicked() {
-                                selected = index;
-                            }
-                        }
-                    });
-                } else if let Some(display) = displays.first() {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} 1 · {} ({})",
-                            strings.monitor, display.display.name, strings.primary
-                        ))
-                        .small()
-                        .color(Color32::GRAY),
-                    );
+        let selected_label = monitor_label(strings, selected, &displays[selected].display);
+        egui::ComboBox::from_id_salt("monitor_select")
+            .width(220.0)
+            .selected_text(RichText::new(selected_label).size(12.0))
+            .show_ui(ui, |ui| {
+                for &index in &order {
+                    let label = monitor_label(strings, index, &displays[index].display);
+                    if ui.selectable_label(selected == index, label).clicked() {
+                        selected = index;
+                    }
                 }
             });
         self.selected_monitor = selected;
@@ -768,7 +748,7 @@ impl App {
                     let mut changed_value = None;
                     ui.horizontal(|ui| {
                         ui.add_sized(
-                            [80.0, 18.0],
+                            [76.0, 18.0],
                             egui::Label::new(i18n::attr_name(strings, attr)),
                         );
                         let slider_changed = ui
@@ -789,10 +769,10 @@ impl App {
                         let mut drag_value = value;
                         let drag_response = ui
                             .allocate_ui_with_layout(
-                                egui::vec2(50.0, 18.0),
+                                egui::vec2(46.0, 18.0),
                                 egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                                 |ui| {
-                                    ui.spacing_mut().interact_size.x = 50.0;
+                                    ui.spacing_mut().interact_size.x = 46.0;
                                     ui.add(
                                         egui::DragValue::new(&mut drag_value)
                                             .range(range.min..=range.max)
@@ -807,7 +787,7 @@ impl App {
                         }
 
                         ui.allocate_ui_with_layout(
-                            egui::vec2(38.0, 16.0),
+                            egui::vec2(34.0, 16.0),
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 ui.label(
@@ -821,11 +801,11 @@ impl App {
                             },
                         );
 
-                        let gap = (ui.available_width() - 54.0).max(0.0);
+                        let gap = (ui.available_width() - 52.0).max(0.0);
                         ui.add_space(gap);
                         let default_button =
                             egui::Button::new(RichText::new(strings.default_value).size(11.0));
-                        if ui.add_sized([54.0, 18.0], default_button).clicked() {
+                        if ui.add_sized([52.0, 18.0], default_button).clicked() {
                             changed_value = Some(range.default);
                         }
                     });
@@ -1193,6 +1173,17 @@ impl App {
             self.confirm_remove = None;
         }
     }
+}
+
+fn monitor_label(strings: &Strings, index: usize, display: &Display) -> String {
+    let primary = if display.primary { " *" } else { "" };
+    format!(
+        "{} {} · {}{}",
+        strings.monitor,
+        index + 1,
+        display.name,
+        primary
+    )
 }
 
 fn format_hotkey(modifiers: &egui::Modifiers, key: egui::Key) -> Option<String> {
