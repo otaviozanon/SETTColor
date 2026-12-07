@@ -21,7 +21,7 @@ pub fn create(strings: &Strings) -> Option<Tray> {
     menu.append(&autostart).ok()?;
     menu.append(&quit).ok()?;
 
-    let icon = Icon::from_rgba(tray_rgba(), 32, 32).ok()?;
+    let icon = Icon::from_rgba(icon_rgba(), 32, 32).ok()?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("SETTColor")
@@ -37,7 +37,7 @@ pub fn create(strings: &Strings) -> Option<Tray> {
     })
 }
 
-fn tray_rgba() -> Vec<u8> {
+pub fn icon_rgba() -> Vec<u8> {
     let mut rgba = vec![0u8; 32 * 32 * 4];
     for y in 0..32 {
         for x in 0..32 {

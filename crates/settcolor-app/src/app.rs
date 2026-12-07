@@ -3,7 +3,9 @@ use crate::i18n::{self, Strings};
 use crate::icons;
 use crate::logging;
 use crate::processes::{self, ProcessEntry};
+use crate::theme;
 use crate::tray::{self, Tray};
+use crate::widgets::{self, Icon};
 use eframe::egui;
 use egui::{Color32, RichText};
 use settcolor_core::config::{Config, GpuChoice, Language, Profile};
@@ -67,28 +69,7 @@ impl App {
         diagnostics: String,
         gpu_label: String,
     ) -> Self {
-        let mut style = (*cc.egui_ctx.style()).clone();
-        style.visuals = egui::Visuals::dark();
-        style.visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(24, 24, 28);
-        style.visuals.panel_fill = Color32::from_rgb(18, 18, 22);
-        style.visuals.window_fill = Color32::from_rgb(24, 24, 28);
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 4.0);
-        style.spacing.interact_size.y = 22.0;
-        style.spacing.slider_width = 180.0;
-        style
-            .text_styles
-            .insert(egui::TextStyle::Heading, egui::FontId::proportional(18.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Body, egui::FontId::proportional(13.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
-        cc.egui_ctx.set_style(style);
+        theme::install(&cc.egui_ctx);
         cc.egui_ctx.set_pixels_per_point(1.0);
 
         let language = i18n::resolve_language(config.language);
@@ -353,12 +334,12 @@ impl App {
     fn sidebar(&mut self, ctx: &egui::Context) {
         let strings = self.strings;
         egui::SidePanel::left("sidebar")
-            .exact_width(230.0)
+            .exact_width(240.0)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(strings.app_title).size(20.0).strong());
+                    ui.label(RichText::new(strings.app_title).font(theme::semibold(20.0)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let boost_text = if self.state.boost {
                             strings.boost_on
@@ -461,8 +442,19 @@ impl App {
                                         egui::Image::new(&texture)
                                             .fit_to_exact_size(egui::vec2(18.0, 18.0)),
                                     );
+                                } else if missing {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(18.0, 18.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    widgets::paint_icon(
+                                        ui.painter(),
+                                        rect.shrink(2.0),
+                                        Icon::Warning,
+                                        Color32::YELLOW,
+                                    );
                                 } else {
-                                    ui.label(if missing { "(!)" } else { "•" });
+                                    ui.label("•");
                                 }
                                 if ui
                                     .selectable_label(
@@ -478,25 +470,40 @@ impl App {
                     });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(strings.add_app).clicked() {
-                            self.pick_file();
-                        }
-                        if ui.button(strings.processes).clicked() {
-                            self.refresh_processes();
-                            self.show_processes = true;
-                        }
-                    });
-                    if ui.button(strings.settings).clicked() {
+                    if widgets::icon_button(ui, Icon::Settings, strings.settings) {
                         self.show_settings = true;
+                    }
+                    ui.separator();
+                    if widgets::icon_button(ui, Icon::List, strings.processes) {
+                        self.refresh_processes();
+                        self.show_processes = true;
+                    }
+                    if widgets::icon_button(ui, Icon::Plus, strings.add_app) {
+                        self.pick_file();
                     }
                     ui.separator();
                     if !self.state.warnings.is_empty() || self.local_warning.is_some() {
                         let count =
                             self.state.warnings.len() + usize::from(self.local_warning.is_some());
-                        ui.label(
-                            RichText::new(format!("(!) {} ({})", strings.warnings, count))
-                                .color(Color32::YELLOW),
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 20.0),
+                            egui::Sense::hover(),
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            egui::Rect::from_min_size(
+                                egui::pos2(rect.min.x + 3.0, rect.min.y + 3.0),
+                                egui::vec2(14.0, 14.0),
+                            ),
+                            Icon::Warning,
+                            Color32::YELLOW,
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.min.x + 22.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            format!("{} ({})", strings.warnings, count),
+                            egui::FontId::proportional(11.0),
+                            Color32::YELLOW,
                         );
                     }
                 });
@@ -559,19 +566,18 @@ impl App {
         });
         if let ProfileRef::Index(index) = target {
             let missing = !Path::new(&path).exists();
-            ui.label(
-                RichText::new(if missing {
-                    format!("(!) {path}")
-                } else {
-                    path.clone()
-                })
-                .small()
-                .color(if missing {
+            ui.horizontal(|ui| {
+                if missing {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                    widgets::paint_icon(ui.painter(), rect, Icon::Warning, Color32::YELLOW);
+                }
+                ui.label(RichText::new(path.clone()).small().color(if missing {
                     Color32::YELLOW
                 } else {
                     Color32::GRAY
-                }),
-            );
+                }));
+            });
             let mut new_name = self.state.config.profiles[index].name.clone();
             ui.horizontal(|ui| {
                 ui.label(strings.name);

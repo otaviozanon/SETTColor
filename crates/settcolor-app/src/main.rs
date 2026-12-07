@@ -1,3 +1,5 @@
+#![windows_subsystem = "windows"]
+
 mod app;
 mod autostart;
 mod i18n;
@@ -5,7 +7,9 @@ mod icons;
 mod logging;
 mod processes;
 mod single_instance;
+mod theme;
 mod tray;
+mod widgets;
 
 use app::{App, CoreHandle};
 use settcolor_core::backend::ColorBackend;
@@ -22,6 +26,9 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let minimized = args.iter().any(|arg| arg == "-minimized");
     let diagnose = args.iter().any(|arg| arg == "--diagnose");
+    std::panic::set_hook(Box::new(|info| {
+        logging::log(&format!("panic: {info}"));
+    }));
 
     let _guard = match InstanceGuard::acquire() {
         Some(guard) => guard,
@@ -38,13 +45,16 @@ fn main() -> eframe::Result<()> {
     let config = load.config;
 
     if diagnose {
+        use std::fmt::Write as _;
+        let mut text = String::new();
         match detect(config.gpu) {
             Ok(mut detection) => {
-                print!("{}", detection.diagnostics);
+                text.push_str(&detection.diagnostics);
                 match detection.backend.displays() {
                     Ok(displays) => {
                         for display in displays {
-                            println!(
+                            let _ = writeln!(
+                                text,
                                 "{:?}\t{}\t{}\tprimary={}\tsat={:?}",
                                 detection.backend.vendor(),
                                 display.device,
@@ -54,10 +64,24 @@ fn main() -> eframe::Result<()> {
                             );
                         }
                     }
-                    Err(e) => println!("displays: {e}"),
+                    Err(e) => {
+                        let _ = writeln!(text, "displays: {e}");
+                    }
                 }
             }
-            Err(e) => println!("{e}"),
+            Err(e) => {
+                let _ = writeln!(text, "{e}");
+            }
+        }
+        let path = config::config_path().with_file_name("diagnostics.txt");
+        let _ = std::fs::write(&path, &text);
+        if attach_console() {
+            print!("{text}");
+        } else {
+            single_instance::message_box(
+                &format!("Diagnóstico salvo em:\n{}\n\n{}", path.display(), text),
+                "SETTColor — diagnóstico",
+            );
         }
         return Ok(());
     }
@@ -105,15 +129,21 @@ fn main() -> eframe::Result<()> {
     let worker_config = config.clone();
     let config_path = config::config_path();
     let app_title = "SETTColor";
+    let window_icon = eframe::egui::IconData {
+        rgba: tray::icon_rgba(),
+        width: 32,
+        height: 32,
+    };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([700.0, 400.0])
             .with_min_inner_size([620.0, 360.0])
-            .with_title(app_title),
+            .with_title(app_title)
+            .with_icon(window_icon),
         ..Default::default()
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         app_title,
         options,
         Box::new(move |cc| {
@@ -202,5 +232,25 @@ fn main() -> eframe::Result<()> {
                 gpu_label,
             )) as Box<dyn eframe::App>)
         }),
-    )
+    );
+    if let Err(error) = &result {
+        logging::log(&format!("run_native: {error}"));
+        single_instance::message_box(
+            &format!("Falha ao iniciar a interface:\n{error}"),
+            "SETTColor",
+        );
+    }
+    result
+}
+
+fn attach_console() -> bool {
+    unsafe {
+        use windows::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetConsoleWindow,
+        };
+        if !GetConsoleWindow().is_invalid() {
+            return true;
+        }
+        AttachConsole(ATTACH_PARENT_PROCESS).is_ok()
+    }
 }

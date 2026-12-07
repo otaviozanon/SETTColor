@@ -1,5 +1,7 @@
 # SETTColor
 
+![SETTColor](docs/screenshot.png)
+
 Utilitário Windows 64-bit que troca saturação/digital vibrance e, opcionalmente, resolução quando um jogo ganha foco — e restaura tudo ao sair. Reescrita em Rust do [vibranceGUI](https://github.com/juv/vibranceGUI), sem a DLL C++ fechada.
 
 ## Status
