@@ -428,6 +428,49 @@ impl App {
                 }),
             )
             .show(ctx, |ui| {
+                egui::TopBottomPanel::bottom("sidebar_bottom")
+                    .show_separator_line(false)
+                    .frame(egui::Frame::NONE)
+                    .show_inside(ui, |ui| {
+                        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                            ui.add_space(4.0);
+                            if widgets::icon_button(ui, Icon::Settings, strings.settings) {
+                                self.show_settings = true;
+                            }
+                            if widgets::icon_button(ui, Icon::List, strings.processes) {
+                                self.refresh_processes();
+                                self.show_processes = true;
+                            }
+                            if widgets::icon_button(ui, Icon::Plus, strings.add_app) {
+                                self.pick_file();
+                            }
+                            ui.separator();
+                            if !self.state.warnings.is_empty() || self.local_warning.is_some() {
+                                let count = self.state.warnings.len()
+                                    + usize::from(self.local_warning.is_some());
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 20.0),
+                                    egui::Sense::hover(),
+                                );
+                                widgets::paint_icon(
+                                    ui.painter(),
+                                    egui::Rect::from_min_size(
+                                        egui::pos2(rect.min.x + 3.0, rect.min.y + 3.0),
+                                        egui::vec2(14.0, 14.0),
+                                    ),
+                                    Icon::Warning,
+                                    theme::GOLD,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(rect.min.x + 22.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    format!("{} ({})", strings.warnings, count),
+                                    egui::FontId::proportional(11.0),
+                                    theme::GOLD,
+                                );
+                            }
+                        });
+                    });
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -499,7 +542,7 @@ impl App {
                         }
                     });
                 });
-                let list_height = (ui.available_height() - 82.0).max(80.0);
+                let list_height = ui.available_height().max(80.0);
                 egui::ScrollArea::vertical()
                     .id_salt("profiles")
                     .max_height(list_height)
@@ -553,7 +596,7 @@ impl App {
                                         ui.label("•");
                                     }
                                     let selected = self.selection == Selection::Profile(index);
-                                    let width = (ui.available_width() - 24.0).max(40.0);
+                                    let width = (ui.available_width() - 34.0).max(40.0);
                                     let label = ui.add_sized(
                                         [width, 18.0],
                                         egui::SelectableLabel::new(
@@ -577,44 +620,6 @@ impl App {
                             });
                         }
                     });
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(4.0);
-                    if widgets::icon_button(ui, Icon::Settings, strings.settings) {
-                        self.show_settings = true;
-                    }
-                    if widgets::icon_button(ui, Icon::List, strings.processes) {
-                        self.refresh_processes();
-                        self.show_processes = true;
-                    }
-                    if widgets::icon_button(ui, Icon::Plus, strings.add_app) {
-                        self.pick_file();
-                    }
-                    ui.separator();
-                    if !self.state.warnings.is_empty() || self.local_warning.is_some() {
-                        let count =
-                            self.state.warnings.len() + usize::from(self.local_warning.is_some());
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 20.0),
-                            egui::Sense::hover(),
-                        );
-                        widgets::paint_icon(
-                            ui.painter(),
-                            egui::Rect::from_min_size(
-                                egui::pos2(rect.min.x + 3.0, rect.min.y + 3.0),
-                                egui::vec2(14.0, 14.0),
-                            ),
-                            Icon::Warning,
-                            theme::GOLD,
-                        );
-                        ui.painter().text(
-                            egui::pos2(rect.min.x + 22.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{} ({})", strings.warnings, count),
-                            egui::FontId::proportional(11.0),
-                            theme::GOLD,
-                        );
-                    }
-                });
                 let rect = ui.max_rect();
                 ui.painter().vline(
                     rect.right() + 13.5,
