@@ -712,40 +712,22 @@ impl App {
         let modes = self.mode_cache(&selected_device);
 
         if let ProfileRef::Index(index) = target {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 20.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    if ui
-                        .checkbox(&mut resolution_enabled, strings.resolution_switch)
-                        .changed()
-                    {
-                        let resolution = if resolution_enabled {
-                            Win32Resolution::current_mode(&selected_device).ok()
-                        } else {
-                            None
-                        };
-                        self.state.config.profiles[index].resolution = resolution;
-                        let profile = self.state.config.profiles[index].clone();
-                        self.send(Command::UpsertProfile(profile));
-                    }
-                },
-            );
+            if ui
+                .checkbox(&mut resolution_enabled, strings.resolution_switch)
+                .changed()
+            {
+                let resolution = if resolution_enabled {
+                    Win32Resolution::current_mode(&selected_device).ok()
+                } else {
+                    None
+                };
+                self.state.config.profiles[index].resolution = resolution;
+                let profile = self.state.config.profiles[index].clone();
+                self.send(Command::UpsertProfile(profile));
+            }
         }
 
         ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("monitor_select")
-                .width(170.0)
-                .selected_text(RichText::new(selected_label).size(12.0))
-                .show_ui(ui, |ui| {
-                    for &index in &order {
-                        let label = monitor_label(strings, index, &displays[index].display);
-                        if ui.selectable_label(selected == index, label).clicked() {
-                            selected = index;
-                        }
-                    }
-                });
-
             if let ProfileRef::Index(index) = target {
                 if let Some(current_mode) = self.state.config.profiles[index].resolution {
                     let mut selected_mode = current_mode;
@@ -771,6 +753,18 @@ impl App {
                     }
                 }
             }
+
+            egui::ComboBox::from_id_salt("monitor_select")
+                .width(170.0)
+                .selected_text(RichText::new(selected_label).size(12.0))
+                .show_ui(ui, |ui| {
+                    for &index in &order {
+                        let label = monitor_label(strings, index, &displays[index].display);
+                        if ui.selectable_label(selected == index, label).clicked() {
+                            selected = index;
+                        }
+                    }
+                });
         });
         self.selected_monitor = selected;
 
