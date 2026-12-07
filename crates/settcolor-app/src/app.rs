@@ -732,11 +732,14 @@ impl App {
                 if let Some(current_mode) = self.state.config.profiles[index].resolution {
                     let mut selected_mode = current_mode;
                     egui::ComboBox::from_id_salt("resolution")
-                        .width(140.0)
-                        .selected_text(format!(
-                            "{}x{} @ {} Hz",
-                            selected_mode.width, selected_mode.height, selected_mode.refresh
-                        ))
+                        .width(180.0)
+                        .selected_text(
+                            RichText::new(format!(
+                                "{}x{} @ {} Hz",
+                                selected_mode.width, selected_mode.height, selected_mode.refresh
+                            ))
+                            .size(12.0),
+                        )
                         .show_ui(ui, |ui| {
                             for mode in &modes {
                                 let label =
@@ -755,7 +758,7 @@ impl App {
             }
 
             egui::ComboBox::from_id_salt("monitor_select")
-                .width(170.0)
+                .width(180.0)
                 .selected_text(RichText::new(selected_label).size(12.0))
                 .show_ui(ui, |ui| {
                     for &index in &order {
