@@ -263,14 +263,13 @@ impl App {
             return;
         };
         let command = format!(
-            "ping 127.0.0.1 -n 3 >nul & start \"\" \"{}\"",
+            "/C ping 127.0.0.1 -n 3 >nul & start \"\" \"{}\"",
             exe.display()
         );
-        let spawned = std::process::Command::new("cmd")
-            .arg("/C")
-            .arg(command)
-            .creation_flags(0x08000000)
-            .spawn();
+        crate::logging::log(&format!("restart command: {command}"));
+        let mut cmd = std::process::Command::new("cmd.exe");
+        cmd.raw_arg(&command).creation_flags(0x08000000);
+        let spawned = cmd.spawn();
         match spawned {
             Ok(_) => {
                 self.send(Command::Shutdown);
