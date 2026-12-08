@@ -6,7 +6,7 @@ use crate::worker::{Command, ProfileRef};
 use eframe::egui;
 use egui::{Color32, RichText};
 
-impl App {
+impl App<'_> {
     pub(super) fn detail(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             if let Some(error) = &self.init_error {

@@ -4,7 +4,7 @@ use crate::worker::Command;
 use eframe::egui;
 use egui::{Color32, RichText};
 
-impl App {
+impl App<'_> {
     pub(super) fn sidebar(&mut self, ctx: &egui::Context) {
         let strings = self.strings;
         egui::SidePanel::left("sidebar")
@@ -130,10 +130,10 @@ impl App {
         let strings = self.strings;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(RichText::new("SETT").font(theme::semibold(20.0)));
+            ui.label(RichText::new("SETT").font(egui::FontId::proportional(20.0)));
             ui.label(
                 RichText::new("Color")
-                    .font(theme::semibold(20.0))
+                    .font(egui::FontId::proportional(20.0))
                     .color(theme::GOLD),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

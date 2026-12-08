@@ -7,7 +7,7 @@ use crate::worker::Command;
 use eframe::egui;
 use egui::{Color32, RichText};
 
-impl App {
+impl App<'_> {
     pub(super) fn open_settings(&mut self) {
         self.autostart_enabled = autostart::is_enabled();
         self.show_settings = true;

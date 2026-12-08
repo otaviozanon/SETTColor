@@ -11,7 +11,8 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW, SetProcessWorkingSetSize,
 };
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
 use windows::core::{PCWSTR, PWSTR};
@@ -49,6 +50,14 @@ pub fn process_image_path(pid: u32) -> Option<String> {
 pub fn local_minute_of_day() -> f64 {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     f64::from(now.wHour) * 60.0 + f64::from(now.wMinute) + f64::from(now.wSecond) / 60.0
+}
+
+/// Hands the pages the process is not using back to Windows. Whatever is still needed
+/// faults back in on demand, so this pays off only when the app is about to sit idle.
+pub fn trim_working_set() {
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
 }
 
 pub fn message_box(text: &str, caption: &str) {

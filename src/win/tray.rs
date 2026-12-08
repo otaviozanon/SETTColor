@@ -1,8 +1,6 @@
 use super::wide;
-use eframe::egui;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::mpsc::Sender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
@@ -28,20 +26,20 @@ const WM_TRAY: u32 = WM_APP + 1;
 const ID_SHOW: usize = 1;
 const ID_QUIT: usize = 2;
 
-static SENDER: OnceLock<Sender<TrayAction>> = OnceLock::new();
+type Handler = Box<dyn Fn(TrayAction) + Send + Sync>;
+
+static HANDLER: OnceLock<Handler> = OnceLock::new();
 static LABELS: OnceLock<(Vec<u16>, Vec<u16>)> = OnceLock::new();
-static CONTEXT: OnceLock<egui::Context> = OnceLock::new();
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 
+/// `handler` runs on the tray thread for every action the user picks.
 pub fn spawn(
-    tx: Sender<TrayAction>,
-    ctx: egui::Context,
+    handler: impl Fn(TrayAction) + Send + Sync + 'static,
     show: &str,
     quit: &str,
 ) -> std::io::Result<()> {
-    let _ = SENDER.set(tx);
+    let _ = HANDLER.set(Box::new(handler));
     let _ = LABELS.set((wide(show), wide(quit)));
-    let _ = CONTEXT.set(ctx);
     std::thread::Builder::new()
         .name("settcolor-tray".into())
         .spawn(move || unsafe { run_loop() })
@@ -192,11 +190,8 @@ unsafe fn show_menu(hwnd: HWND) {
 }
 
 fn send(action: TrayAction) {
-    if let Some(tx) = SENDER.get() {
-        let _ = tx.send(action);
-    }
-    if let Some(ctx) = CONTEXT.get() {
-        ctx.request_repaint();
+    if let Some(handler) = HANDLER.get() {
+        handler(action);
     }
 }
 

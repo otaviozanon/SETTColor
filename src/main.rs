@@ -15,14 +15,15 @@ mod worker;
 use backend::ColorBackend;
 use backend::detect::detect;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
-use ui::{App, CoreHandle};
+use ui::{CoreHandle, Shell, UiLink};
 use win::events::{self, SystemEvent};
 use win::gamma::Win32Gamma;
 use win::message_box;
 use win::resolution::Win32Resolution;
 use win::single_instance::InstanceGuard;
+use win::tray::TrayAction;
 use worker::{AppState, Command, FocusDebounce, Worker};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -113,7 +114,6 @@ fn main() -> eframe::Result<()> {
     };
 
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>();
-    let (state_tx, state_rx) = mpsc::channel::<AppState>();
     let (event_tx, event_rx) = mpsc::channel::<SystemEvent>();
 
     let hotkeys = events::Hotkeys {
@@ -141,81 +141,59 @@ fn main() -> eframe::Result<()> {
         }
     });
 
-    let worker_config = config.clone();
+    let (mut shell, link) = Shell::new(config.clone(), init_error, diagnostics, gpu_label);
     let config_path = config::config_path();
-    let app_title = "SETTColor";
-    let window_icon = eframe::egui::IconData {
-        rgba: ui::branding::icon_rgba(64),
-        width: 64,
-        height: 64,
-    };
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([600.0, 360.0])
-            .with_min_inner_size([600.0, 360.0])
-            .with_resizable(false)
-            .with_maximize_button(false)
-            .with_title(app_title)
-            .with_icon(window_icon),
-        ..Default::default()
-    };
+    let core = backend.and_then(|backend| {
+        let worker = std::thread::Builder::new()
+            .name("settcolor-worker".into())
+            .spawn(move || {
+                let gamma = Win32Gamma::new();
+                match Worker::new(backend, Win32Resolution, gamma, config.clone()) {
+                    Ok(worker) => run_worker(worker, cmd_rx, link, config_path),
+                    Err(e) => {
+                        logging::log(&format!("worker init: {e}"));
+                        let mut state = AppState::empty(config);
+                        state.warnings.push(e);
+                        link.state(state);
+                    }
+                }
+            })
+            .ok()?;
+        Some(CoreHandle { tx: cmd_tx, worker })
+    });
+    shell.set_core(core);
 
-    let result = eframe::run_native(
-        app_title,
-        options,
-        Box::new(move |cc| {
-            let app_config = worker_config.clone();
-            let core = backend.and_then(|backend| {
-                let ctx = cc.egui_ctx.clone();
-                let thread_config = worker_config.clone();
-                let worker = std::thread::Builder::new()
-                    .name("settcolor-worker".into())
-                    .spawn(move || {
-                        let gamma = Win32Gamma::new();
-                        match Worker::new(backend, Win32Resolution, gamma, thread_config.clone()) {
-                            Ok(worker) => run_worker(worker, cmd_rx, state_tx, ctx, config_path),
-                            Err(e) => {
-                                logging::log(&format!("worker init: {e}"));
-                                let mut state = AppState::empty(thread_config);
-                                state.warnings.push(e);
-                                let _ = state_tx.send(state);
-                            }
-                        }
-                    })
-                    .ok()?;
-                Some(CoreHandle {
-                    tx: cmd_tx,
-                    rx: state_rx,
-                    worker,
-                })
-            });
-
-            Ok(Box::new(App::new(
-                cc,
-                core,
-                app_config,
-                minimized,
-                init_error,
-                diagnostics,
-                gpu_label,
-            )) as Box<dyn eframe::App>)
-        }),
-    );
-    if let Err(error) = &result {
-        logging::log(&format!("run_native: {error}"));
-        message_box(
-            &format!("Falha ao iniciar a interface:\n{error}"),
-            "SETTColor",
-        );
-    }
+    // The window exists only while the user is looking at it. In the tray the process
+    // keeps just the worker, the tray icon and the hotkey threads.
+    let mut show = !minimized;
+    let result = loop {
+        if show {
+            if let Err(error) = shell.run_window() {
+                logging::log(&format!("run_native: {error}"));
+                message_box(
+                    &format!("Falha ao iniciar a interface:\n{error}"),
+                    "SETTColor",
+                );
+                break Err(error);
+            }
+            if shell.quit_requested() {
+                break Ok(());
+            }
+        }
+        win::trim_working_set();
+        match shell.wait_in_tray() {
+            TrayAction::Show => show = true,
+            TrayAction::Quit => break Ok(()),
+        }
+    };
+    shell.stop_worker();
     result
 }
 
 fn run_worker(
     mut worker: Worker<Box<dyn ColorBackend>, Win32Resolution, Win32Gamma>,
     commands: Receiver<Command>,
-    states: Sender<AppState>,
-    ctx: eframe::egui::Context,
+    link: UiLink,
     config_path: PathBuf,
 ) {
     let save = |worker: &Worker<_, _, _>| {
@@ -223,7 +201,7 @@ fn run_worker(
             logging::log(&format!("save config: {e}"));
         }
     };
-    let _ = states.send(worker.state());
+    link.state(worker.state());
     let mut save_at: Option<Instant> = None;
     let mut focus = FocusDebounce::default();
     let mut night_at = Some(Instant::now());
@@ -267,7 +245,7 @@ fn run_worker(
         if shutdown {
             worker.restore_on_exit();
             save(&worker);
-            let _ = states.send(worker.state());
+            link.state(worker.state());
             return;
         }
 
@@ -296,8 +274,7 @@ fn run_worker(
             save_at = None;
         }
         if changed {
-            let _ = states.send(worker.state());
-            ctx.request_repaint();
+            link.state(worker.state());
         }
     }
     if save_at.is_some() {

@@ -57,11 +57,9 @@ pub fn install(ctx: &egui::Context) {
     style.spacing.indent = 14.0;
     style.spacing.combo_width = 120.0;
 
-    let semibold: FontFamily = FontFamily::Name("semibold".into());
-    style.text_styles.insert(
-        egui::TextStyle::Heading,
-        FontId::new(17.0, semibold.clone()),
-    );
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, FontId::proportional(17.0));
     style
         .text_styles
         .insert(egui::TextStyle::Body, FontId::proportional(13.0));
@@ -98,34 +96,5 @@ fn install_fonts(ctx: &egui::Context) {
             .push("segoe-ui".to_owned());
     }
 
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguisb.ttf") {
-        fonts.font_data.insert(
-            "segoe-ui-semibold".to_owned(),
-            egui::FontData::from_owned(bytes).into(),
-        );
-        fonts.families.insert(
-            FontFamily::Name("semibold".into()),
-            vec!["segoe-ui-semibold".to_owned(), "segoe-ui".to_owned()],
-        );
-    }
-
-    if !fonts
-        .families
-        .contains_key(&FontFamily::Name("semibold".into()))
-    {
-        let fallback = fonts
-            .families
-            .get(&FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default();
-        fonts
-            .families
-            .insert(FontFamily::Name("semibold".into()), fallback);
-    }
-
     ctx.set_fonts(fonts);
-}
-
-pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("semibold".into()))
 }

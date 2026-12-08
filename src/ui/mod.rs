@@ -2,6 +2,7 @@ pub mod branding;
 mod dialogs;
 mod editor;
 mod i18n;
+mod shell;
 mod sidebar;
 mod theme;
 mod widgets;
@@ -13,25 +14,18 @@ use crate::transfer;
 use crate::win::icons;
 use crate::win::processes::{self, ProcessEntry};
 use crate::win::resolution::Win32Resolution;
-use crate::win::tray::{self, TrayAction};
+use crate::win::tray::TrayAction;
 use crate::worker::{AppState, Command, ProfileRef};
 use eframe::egui;
 use i18n::Strings;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use shell::{Carry, Session, UiEvent};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, Sender};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
-const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+pub use shell::{CoreHandle, Shell, UiLink};
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-pub struct CoreHandle {
-    pub tx: Sender<Command>,
-    pub rx: Receiver<AppState>,
-    pub worker: JoinHandle<()>,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selection {
@@ -59,13 +53,13 @@ struct ProfileIcon {
     missing: bool,
 }
 
-pub struct App {
-    core: Option<CoreHandle>,
-    state: AppState,
+/// One window's worth of UI. Created when the window opens and dropped when it closes;
+/// what has to survive in between is borrowed from the [`Shell`].
+pub struct App<'a> {
+    state: &'a mut AppState,
+    session: &'a mut Session,
     strings: &'static Strings,
     selection: Selection,
-    hide_on_start: u8,
-    quit_requested: bool,
     init_error: Option<String>,
     diagnostics: String,
     gpu_label: String,
@@ -78,7 +72,6 @@ pub struct App {
     process_filter: String,
     confirm_remove: Option<usize>,
     selected_monitor: usize,
-    tray_events: Receiver<TrayAction>,
     modes: HashMap<String, Vec<DisplayMode>>,
     icons: HashMap<String, ProfileIcon>,
     local_warning: Option<String>,
@@ -88,42 +81,30 @@ pub struct App {
     log_text: String,
     pending_transfer: Option<transfer::ProfilesFile>,
     settings_notice: Option<String>,
-    last_status: Option<(Option<String>, bool)>,
     hwnd: isize,
-    window_pos: Option<(i32, i32)>,
-    window_style: Option<isize>,
+    raise_in: u8,
 }
 
-impl App {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        core: Option<CoreHandle>,
-        config: Config,
-        start_hidden: bool,
-        init_error: Option<String>,
-        diagnostics: String,
-        gpu_label: String,
-    ) -> Self {
+impl<'a> App<'a> {
+    fn new(cc: &eframe::CreationContext<'_>, shell: &'a mut Shell) -> Self {
         theme::install(&cc.egui_ctx);
         cc.egui_ctx.set_pixels_per_point(1.0);
 
-        let language = i18n::resolve_language(config.language);
-        let strings = i18n::resolve(language);
-        let (tray_tx, tray_events) = std::sync::mpsc::channel();
-        if let Err(e) = tray::spawn(tray_tx, cc.egui_ctx.clone(), strings.show, strings.quit) {
-            logging::log(&format!("tray: {e}"));
-        }
+        let Shell { state, session } = shell;
+        session.attach(cc.egui_ctx.clone());
+        let carry = session.carry;
+        let selected_monitor = if carry.selected_monitor < state.displays.len() {
+            carry.selected_monitor
+        } else {
+            0
+        };
 
         Self {
-            core,
-            state: AppState::empty(config),
-            strings,
-            selection: Selection::Desktop,
-            hide_on_start: if start_hidden { 2 } else { 0 },
-            quit_requested: false,
-            init_error,
-            diagnostics,
-            gpu_label,
+            strings: i18n::resolve(i18n::resolve_language(state.config.language)),
+            selection: carry.selection,
+            init_error: session.init_error.clone(),
+            diagnostics: session.diagnostics.clone(),
+            gpu_label: session.gpu_label.clone(),
             show_settings: false,
             settings_tab: SettingsTab::General,
             show_night: false,
@@ -132,32 +113,35 @@ impl App {
             process_list: Vec::new(),
             process_filter: String::new(),
             confirm_remove: None,
-            selected_monitor: 0,
-            tray_events,
+            selected_monitor,
             modes: HashMap::new(),
             icons: HashMap::new(),
             local_warning: None,
             capturing_hotkey: None,
-            restart_needed: false,
+            restart_needed: carry.restart_needed,
             show_log: false,
             log_text: String::new(),
             pending_transfer: None,
             settings_notice: None,
-            last_status: None,
             hwnd: 0,
-            window_pos: None,
-            window_style: None,
+            raise_in: if std::mem::take(&mut session.from_tray) {
+                2
+            } else {
+                0
+            },
+            state,
+            session,
         }
     }
 
     fn send(&self, command: Command) {
-        if let Some(core) = &self.core {
+        if let Some(core) = &self.session.core {
             let _ = core.tx.send(command);
         }
     }
 
     fn replace_config(&mut self, config: Config) {
-        if self.core.is_some() {
+        if self.session.core.is_some() {
             self.send(Command::ReplaceConfig(Box::new(config)));
         } else {
             if let Err(e) = config::save(&config, &config::config_path()) {
@@ -200,148 +184,99 @@ impl App {
     fn set_gpu(&mut self, gpu: config::GpuChoice) {
         self.state.config.gpu = gpu;
         self.restart_needed = true;
-        if self.core.is_some() {
+        if self.session.core.is_some() {
             self.send(Command::SetGpu(gpu));
         } else if let Err(e) = config::save(&self.state.config, &config::config_path()) {
             self.local_warning = Some(format!("GPU: {e}"));
         }
     }
 
-    fn poll_state(&mut self) {
-        let Some(core) = &self.core else { return };
-        let Some(state) = core.rx.try_iter().last() else {
-            return;
-        };
+    fn poll_events(&mut self, ctx: &egui::Context) {
+        let mut latest = None;
+        while let Ok(event) = self.session.events.try_recv() {
+            match event {
+                UiEvent::State(state) => latest = Some(state),
+                UiEvent::Tray(TrayAction::Show) => self.raise_window(),
+                UiEvent::Tray(TrayAction::Quit) => self.request_quit(ctx),
+            }
+        }
+        let Some(state) = latest else { return };
+        self.session.note_status(&state);
         self.strings = i18n::resolve(i18n::resolve_language(state.config.language));
-        self.state = state;
+        *self.state = *state;
         if self.selected_monitor >= self.state.displays.len() {
             self.selected_monitor = 0;
         }
-        self.notify_status_change();
     }
 
-    fn notify_status_change(&mut self) {
-        let status = (self.state.active_profile.clone(), self.state.boost);
-        let Some(previous) = self.last_status.replace(status.clone()) else {
-            return;
-        };
-        if !self.state.config.notifications || previous == status {
-            return;
-        }
-        let strings = self.strings;
-        let text = match status {
-            (_, false) => strings.notify_profiles_off.to_string(),
-            (Some(name), true) if !previous.1 || previous.0.as_ref() != Some(&name) => {
-                format!("{}: {name}", strings.notify_profile)
-            }
-            (None, true) if !previous.1 => strings.notify_profiles_on.to_string(),
-            _ => return,
-        };
-        tray::notify("SETTColor", &text);
-    }
-
-    fn stop_worker(&mut self) {
-        let Some(core) = self.core.take() else { return };
-        let _ = core.tx.send(Command::Shutdown);
-        let deadline = Instant::now() + WORKER_SHUTDOWN_TIMEOUT;
-        while !core.worker.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if !core.worker.is_finished() {
-            logging::log("worker did not finish before shutdown timeout");
-        }
-    }
-
-    fn hide_window(&mut self) {
+    /// Closing sends the app to the tray: the window is destroyed, and its OpenGL
+    /// context with it. Keep what the next window needs to pick up where this one left.
+    fn handle_close(&mut self, ctx: &egui::Context) {
         use windows::Win32::Foundation::{HWND, RECT};
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, SW_HIDE, SW_SHOWNOACTIVATE,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-            SetWindowPos, ShowWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        self.session.carry = Carry {
+            selection: self.selection,
+            selected_monitor: self.selected_monitor,
+            restart_needed: self.restart_needed,
         };
         if self.hwnd == 0 {
             return;
         }
-        unsafe {
-            let hwnd = HWND(self.hwnd as *mut _);
-            let mut rect = RECT::default();
-            if GetWindowRect(hwnd, &mut rect).is_ok() && rect.left > -30000 && rect.top > -30000 {
-                self.window_pos = Some((rect.left, rect.top));
-            }
-            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if current & WS_EX_TOOLWINDOW.0 as isize == 0 {
-                self.window_style = Some(current);
-            }
-            let style = (current | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
-            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                -32000,
-                -32000,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
-            // The taskbar only drops the button on a fresh show. Keep the window
-            // visible off-screen so egui keeps receiving repaints and tray events.
-            let _ = ShowWindow(hwnd, SW_HIDE);
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let mut rect = RECT::default();
+        let read = unsafe { GetWindowRect(HWND(self.hwnd as *mut _), &mut rect) };
+        // A minimized window reports -32000 for both coordinates.
+        if read.is_ok() && rect.left > -30000 && rect.top > -30000 {
+            self.session.window_pos = Some((rect.left, rect.top));
         }
     }
 
-    fn show_window(&mut self, ctx: &egui::Context) {
+    fn restore_position(&self) {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow,
+            SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
         };
-        if self.hwnd == 0 {
+        let Some((x, y)) = self.session.window_pos else {
             return;
-        }
+        };
         unsafe {
-            let hwnd = HWND(self.hwnd as *mut _);
-            let (x, y) = self.window_pos.unwrap_or((100, 100));
-            if let Some(style) = self.window_style.take() {
-                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
-            }
             let _ = SetWindowPos(
-                hwnd,
+                HWND(self.hwnd as *mut _),
                 None,
                 x,
                 y,
                 0,
                 0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
         }
-        ctx.request_repaint();
     }
 
-    fn poll_tray(&mut self, ctx: &egui::Context) {
-        while let Ok(action) = self.tray_events.try_recv() {
-            match action {
-                TrayAction::Show => self.show_window(ctx),
-                TrayAction::Quit => self.request_quit(ctx),
+    fn raise_window(&self) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        };
+        if self.hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = HWND(self.hwnd as *mut _);
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
             }
-        }
-    }
-
-    fn handle_close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quit_requested {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.hide_window();
+            let _ = SetForegroundWindow(hwnd);
         }
     }
 
     fn request_quit(&mut self, ctx: &egui::Context) {
-        if self.quit_requested {
+        if self.session.quit {
             return;
         }
-        self.quit_requested = true;
-        self.stop_worker();
+        self.session.quit = true;
+        self.session.stop_worker();
         if self.hwnd != 0 {
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -372,8 +307,8 @@ impl App {
         cmd.raw_arg(&command).creation_flags(CREATE_NO_WINDOW);
         match cmd.spawn() {
             Ok(_) => {
-                self.stop_worker();
-                self.quit_requested = true;
+                self.session.stop_worker();
+                self.session.quit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Err(e) => {
@@ -455,10 +390,9 @@ impl App {
     }
 }
 
-impl eframe::App for App {
+impl eframe::App for App<'_> {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.poll_state();
-        self.poll_tray(ctx);
+        self.poll_events(ctx);
         self.handle_close(ctx);
 
         if self.hwnd == 0
@@ -466,15 +400,17 @@ impl eframe::App for App {
             && let RawWindowHandle::Win32(win32) = handle.as_raw()
         {
             self.hwnd = win32.hwnd.get();
+            self.restore_position();
         }
 
-        // eframe re-shows the window right after the first painted frame, so hide again
-        // on the next one. Hiding on both frames keeps that show off-screen.
-        if self.hide_on_start > 0 && self.hwnd != 0 {
-            self.hide_on_start -= 1;
-            self.hide_window();
-            if self.hide_on_start > 0 {
+        // eframe only shows the window after the first painted frame, so bringing a
+        // window reopened from the tray to the front has to wait for the next one.
+        if self.raise_in > 0 && self.hwnd != 0 {
+            self.raise_in -= 1;
+            if self.raise_in > 0 {
                 ctx.request_repaint();
+            } else {
+                self.raise_window();
             }
         }
 
@@ -486,9 +422,5 @@ impl eframe::App for App {
         self.confirm_window(ctx);
         self.log_window(ctx);
         self.transfer_window(ctx);
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.stop_worker();
     }
 }
