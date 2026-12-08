@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" width="112" alt="SETTColor icon">
+</p>
+
 # SETTColor
 
 Per-game color profiles for Windows. SETTColor boosts saturation (digital vibrance) and, optionally, changes the resolution when a game gets focus — then restores everything when you leave it. A Rust rewrite of [vibranceGUI](https://github.com/juv/vibranceGUI), with no bundled third-party DLLs.
