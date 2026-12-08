@@ -1,6 +1,5 @@
+use super::wide;
 use crate::model::DisplayMode;
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 use windows::Win32::Graphics::Gdi::{
     CDS_TYPE, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY,
     DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS,
@@ -121,17 +120,11 @@ impl crate::worker::ResolutionOps for Win32Resolution {
     }
 }
 
-fn wide(device: &str) -> Vec<u16> {
-    OsStr::new(device)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
-
 fn devmode_zeroed() -> DEVMODEW {
-    let mut mode = DEVMODEW::default();
-    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
-    mode
+    DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    }
 }
 
 pub fn pick_mode(modes: &[DisplayMode], wanted: DisplayMode) -> Option<DisplayMode> {

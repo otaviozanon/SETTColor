@@ -1,8 +1,10 @@
 pub mod amd;
 pub mod detect;
+pub mod generic;
 pub mod nvidia;
 
 use crate::model::{ColorValues, Display, Vendor};
+use crate::win::from_wide;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
     DISPLAY_DEVICEW, EnumDisplayDevicesW, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTOPRIMARY,
@@ -19,16 +21,9 @@ pub fn device_from_monitor(monitor: HMONITOR) -> Option<String> {
             },
             ..Default::default()
         };
-        if GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool() {
-            let len = info
-                .szDevice
-                .iter()
-                .position(|c| *c == 0)
-                .unwrap_or(info.szDevice.len());
-            Some(String::from_utf16_lossy(&info.szDevice[..len]))
-        } else {
-            None
-        }
+        GetMonitorInfoW(monitor, &mut info.monitorInfo)
+            .as_bool()
+            .then(|| from_wide(&info.szDevice))
     }
 }
 
@@ -80,12 +75,7 @@ pub fn display_adapter_name() -> Option<String> {
             ..Default::default()
         };
         if EnumDisplayDevicesW(PCWSTR::null(), 0, &mut device, 0).as_bool() {
-            let len = device
-                .DeviceString
-                .iter()
-                .position(|c| *c == 0)
-                .unwrap_or(device.DeviceString.len());
-            let name = String::from_utf16_lossy(&device.DeviceString[..len]);
+            let name = from_wide(&device.DeviceString);
             if !name.is_empty() {
                 return Some(name);
             }

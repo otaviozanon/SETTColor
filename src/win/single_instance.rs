@@ -23,26 +23,3 @@ impl Drop for InstanceGuard {
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
-
-pub fn message_box(text: &str, caption: &str) {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
-    use windows::core::PCWSTR;
-
-    fn wide(text: &str) -> Vec<u16> {
-        std::ffi::OsStr::new(text)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-    let text = wide(text);
-    let caption = wide(caption);
-    unsafe {
-        MessageBoxW(
-            None,
-            PCWSTR(text.as_ptr()),
-            PCWSTR(caption.as_ptr()),
-            MB_OK | MB_ICONINFORMATION,
-        );
-    }
-}

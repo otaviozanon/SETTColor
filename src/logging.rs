@@ -3,11 +3,13 @@ use std::io::Write;
 use std::path::PathBuf;
 
 pub fn log_path() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join("SETTColor")
-        .join("settcolor.log")
+    crate::config::app_dir().join("settcolor.log")
+}
+
+pub fn tail(max_lines: usize) -> String {
+    let text = std::fs::read_to_string(log_path()).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(max_lines)..].join("\n")
 }
 
 pub fn log(message: &str) {

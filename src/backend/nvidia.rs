@@ -149,6 +149,7 @@ impl NvidiaBackend {
             }
 
             let mut displays = Vec::new();
+            let mut skipped = Vec::new();
             let mut index = 0u32;
             loop {
                 let mut handle = 0usize;
@@ -169,6 +170,9 @@ impl NvidiaBackend {
                 let mut output = 0u32;
                 let name_status = associated_name(handle, name_buffer.as_mut_ptr());
                 if !NvStatus::from_code(name_status).is_ok() {
+                    skipped.push(format!(
+                        "display #{index}: NvAPI_GetAssociatedNvidiaDisplayName código {name_status}"
+                    ));
                     continue;
                 }
                 let len = name_buffer
@@ -183,27 +187,24 @@ impl NvidiaBackend {
                 )
                 .to_string();
                 if device.is_empty() {
+                    skipped.push(format!("display #{index}: nome vazio"));
                     continue;
                 }
                 let _ = associated_output(handle, &mut output);
 
                 let mut dvc_info = DvcInfo::new();
-                let dvc = if get_dvc(handle, output, &mut dvc_info) == NVAPI_OK
-                    && dvc_info.min < dvc_info.max
-                {
-                    Some(dvc_info)
-                } else {
-                    None
-                };
+                let dvc_status = get_dvc(handle, output, &mut dvc_info);
+                let dvc =
+                    (dvc_status == NVAPI_OK && dvc_info.min < dvc_info.max).then_some(dvc_info);
 
                 let mut hue_info = HueInfo::new();
-                let hue = if get_hue(handle, output, &mut hue_info) == NVAPI_OK {
-                    Some(hue_info)
-                } else {
-                    None
-                };
+                let hue_status = get_hue(handle, output, &mut hue_info);
+                let hue = (hue_status == NVAPI_OK).then_some(hue_info);
 
                 if dvc.is_none() && hue.is_none() {
+                    skipped.push(format!(
+                        "{device}: GetDVCInfoEx código {dvc_status}, GetHUEInfo código {hue_status}"
+                    ));
                     continue;
                 }
 
@@ -218,9 +219,9 @@ impl NvidiaBackend {
             }
 
             if displays.is_empty() {
-                return Err(BackendError::NotAvailable(
-                    "NVAPI inicializou mas nenhum display com DVC/HUE foi encontrado".into(),
-                ));
+                return Err(BackendError::NotAvailable(no_display_message(
+                    index, &skipped,
+                )));
             }
 
             Ok(Self {
@@ -240,6 +241,18 @@ impl NvidiaBackend {
             .find(|d| d.device.eq_ignore_ascii_case(device))
             .ok_or_else(|| BackendError::DisplayNotFound(device.to_string()))
     }
+}
+
+fn no_display_message(enumerated: u32, skipped: &[String]) -> String {
+    if enumerated == 0 {
+        return "NVAPI ok, mas nenhum monitor está ligado na GPU NVIDIA. Comum em notebooks \
+                com Optimus: a tela é controlada pela GPU integrada."
+            .into();
+    }
+    format!(
+        "NVAPI ok, {enumerated} display(s) NVIDIA sem suporte a DVC/HUE:\n  {}",
+        skipped.join("\n  ")
+    )
 }
 
 fn other_code(status: NvStatus) -> i32 {
@@ -318,23 +331,23 @@ impl ColorBackend for NvidiaBackend {
 
     fn set(&mut self, device: &str, values: &ColorValues) -> Result<()> {
         let display = self.find(device)?;
-        if let Some(value) = values.get(&Attr::Saturation) {
-            if let Some(info) = display.dvc {
-                let mut payload = info;
-                payload.current = (*value).clamp(info.min, info.max);
-                let status = unsafe { (self.set_dvc)(display.handle, display.output, &payload) };
-                if status != NVAPI_OK {
-                    return Err(BackendError::Call("NvAPI_SetDVCLevelEx", status));
-                }
+        if let Some(value) = values.get(&Attr::Saturation)
+            && let Some(info) = display.dvc
+        {
+            let mut payload = info;
+            payload.current = (*value).clamp(info.min, info.max);
+            let status = unsafe { (self.set_dvc)(display.handle, display.output, &payload) };
+            if status != NVAPI_OK {
+                return Err(BackendError::Call("NvAPI_SetDVCLevelEx", status));
             }
         }
-        if let Some(value) = values.get(&Attr::Hue) {
-            if let Some(info) = display.hue {
-                let angle = (*value).clamp(info.default - 180, info.default + 180);
-                let status = unsafe { (self.set_hue)(display.handle, display.output, angle) };
-                if status != NVAPI_OK {
-                    return Err(BackendError::Call("NvAPI_SetHUEAngle", status));
-                }
+        if let Some(value) = values.get(&Attr::Hue)
+            && let Some(info) = display.hue
+        {
+            let angle = (*value).clamp(info.default - 180, info.default + 180);
+            let status = unsafe { (self.set_hue)(display.handle, display.output, angle) };
+            if status != NVAPI_OK {
+                return Err(BackendError::Call("NvAPI_SetHUEAngle", status));
             }
         }
         Ok(())

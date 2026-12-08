@@ -12,7 +12,7 @@ fn normalized(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
 }
 
-pub fn match_profile<'a>(profiles: &'a [Profile], fg: &Foreground) -> Option<&'a Profile> {
+pub fn match_profile(profiles: &[Profile], fg: &Foreground) -> Option<usize> {
     let fg_path = fg.path.as_deref().map(normalized);
     let fg_exe = fg
         .exe
@@ -31,9 +31,9 @@ pub fn match_profile<'a>(profiles: &'a [Profile], fg: &Foreground) -> Option<&'a
 
     profiles
         .iter()
-        .find(|p| fg_path.as_deref().is_some_and(|f| normalized(&p.path) == f))
+        .position(|p| fg_path.as_deref().is_some_and(|f| normalized(&p.path) == f))
         .or_else(|| {
-            profiles.iter().find(|p| {
+            profiles.iter().position(|p| {
                 let expected = if p.exe.is_empty() {
                     Path::new(&p.path)
                         .file_stem()
@@ -77,7 +77,10 @@ mod tests {
             exe: Some("CS2".into()),
             device: None,
         };
-        assert_eq!(match_profile(&profiles, &fg).unwrap().name, "Right");
+        assert_eq!(
+            profiles[match_profile(&profiles, &fg).unwrap()].name,
+            "Right"
+        );
     }
 
     #[test]
@@ -88,7 +91,7 @@ mod tests {
             exe: Some("cs2".into()),
             device: None,
         };
-        assert_eq!(match_profile(&profiles, &fg).unwrap().name, "CS2");
+        assert_eq!(profiles[match_profile(&profiles, &fg).unwrap()].name, "CS2");
     }
 
     #[test]
@@ -113,6 +116,9 @@ mod tests {
             exe: Some("game".into()),
             device: None,
         };
-        assert_eq!(match_profile(&profiles, &fg).unwrap().name, "First");
+        assert_eq!(
+            profiles[match_profile(&profiles, &fg).unwrap()].name,
+            "First"
+        );
     }
 }

@@ -1,16 +1,15 @@
 use crate::profile::Foreground;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
-use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
-};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
-    UnregisterHotKey, VK_F1, VK_SPACE,
+    GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+    RegisterHotKey, UnregisterHotKey, VK_F1, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, GetWindowThreadProcessId, MSG,
@@ -21,10 +20,22 @@ pub enum SystemEvent {
     Focus(Foreground),
     ToggleBoost,
     CycleProfile,
+    Compare(bool),
     HotkeyStatus(bool),
 }
 
+pub struct Hotkeys<'a> {
+    pub toggle: &'a str,
+    pub cycle: &'a str,
+    pub compare: &'a str,
+}
+
+const ID_TOGGLE: i32 = 1;
+const ID_CYCLE: i32 = 2;
+const ID_COMPARE: i32 = 3;
+
 static SENDER: OnceLock<Sender<SystemEvent>> = OnceLock::new();
+static COMPARING: AtomicBool = AtomicBool::new(false);
 
 pub fn parse_hotkey(text: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     let mut mods = HOT_KEY_MODIFIERS(0);
@@ -58,12 +69,11 @@ fn key_code(token: &str) -> Option<u32> {
             return Some(ch as u32);
         }
     }
-    if let Some(number) = token.strip_prefix('f') {
-        if let Ok(number) = number.parse::<u32>() {
-            if (1..=12).contains(&number) {
-                return Some(VK_F1.0 as u32 + number - 1);
-            }
-        }
+    if let Some(number) = token.strip_prefix('f')
+        && let Ok(number) = number.parse::<u32>()
+        && (1..=12).contains(&number)
+    {
+        return Some(VK_F1.0 as u32 + number - 1);
     }
     match token {
         "space" => Some(VK_SPACE.0 as u32),
@@ -71,12 +81,23 @@ fn key_code(token: &str) -> Option<u32> {
     }
 }
 
-pub fn spawn(tx: Sender<SystemEvent>, toggle: &str, cycle: &str) -> std::io::Result<()> {
+/// Hotkey id, parsed binding and whether it is intentionally disabled (empty).
+type Binding = (i32, Option<(HOT_KEY_MODIFIERS, u32)>, bool);
+
+pub fn spawn(tx: Sender<SystemEvent>, hotkeys: Hotkeys<'_>) -> std::io::Result<()> {
     let _ = SENDER.set(tx.clone());
-    let toggle_hotkey = parse_hotkey(toggle);
-    let cycle_hotkey = parse_hotkey(cycle);
-    let toggle_disabled = toggle.trim().is_empty();
-    let cycle_disabled = cycle.trim().is_empty();
+    let bindings: Vec<Binding> = [
+        (ID_TOGGLE, hotkeys.toggle),
+        (ID_CYCLE, hotkeys.cycle),
+        (ID_COMPARE, hotkeys.compare),
+    ]
+    .into_iter()
+    .map(|(id, text)| (id, parse_hotkey(text), text.trim().is_empty()))
+    .collect();
+    let compare_key = bindings
+        .iter()
+        .find(|(id, ..)| *id == ID_COMPARE)
+        .and_then(|(_, hotkey, _)| hotkey.map(|(_, key)| key));
     std::thread::Builder::new()
         .name("settcolor-events".into())
         .spawn(move || unsafe {
@@ -93,24 +114,28 @@ pub fn spawn(tx: Sender<SystemEvent>, toggle: &str, cycle: &str) -> std::io::Res
                 WINEVENT_OUTOFCONTEXT,
             );
 
-            let toggle_ok = toggle_disabled
-                || toggle_hotkey
-                    .map(|(mods, key)| RegisterHotKey(None, 1, mods, key).is_ok())
-                    .unwrap_or(false);
-            let cycle_ok = cycle_disabled
-                || cycle_hotkey
-                    .map(|(mods, key)| RegisterHotKey(None, 2, mods, key).is_ok())
-                    .unwrap_or(false);
-            let _ = tx.send(SystemEvent::HotkeyStatus(toggle_ok && cycle_ok));
+            let mut all_ok = true;
+            for (id, hotkey, disabled) in &bindings {
+                all_ok &= *disabled
+                    || hotkey
+                        .map(|(mods, key)| RegisterHotKey(None, *id, mods, key).is_ok())
+                        .unwrap_or(false);
+            }
+            let _ = tx.send(SystemEvent::HotkeyStatus(all_ok));
 
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.message == WM_HOTKEY {
-                    match msg.wParam.0 {
-                        1 => {
+                    match msg.wParam.0 as i32 {
+                        ID_TOGGLE => {
                             let _ = tx.send(SystemEvent::ToggleBoost);
                         }
-                        2 => {
+                        ID_CYCLE => {
                             let _ = tx.send(SystemEvent::CycleProfile);
+                        }
+                        ID_COMPARE => {
+                            if let Some(key) = compare_key {
+                                start_compare(tx.clone(), key);
+                            }
                         }
                         _ => {}
                     }
@@ -119,11 +144,33 @@ pub fn spawn(tx: Sender<SystemEvent>, toggle: &str, cycle: &str) -> std::io::Res
                 DispatchMessageW(&msg);
             }
 
-            let _ = UnregisterHotKey(None, 1);
-            let _ = UnregisterHotKey(None, 2);
+            for (id, ..) in &bindings {
+                let _ = UnregisterHotKey(None, *id);
+            }
             let _ = UnhookWinEvent(hook);
         })
         .map(|_| ())
+}
+
+fn start_compare(tx: Sender<SystemEvent>, key: u32) {
+    if COMPARING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _ = tx.send(SystemEvent::Compare(true));
+    let release_tx = tx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("settcolor-compare".into())
+        .spawn(move || {
+            while unsafe { GetAsyncKeyState(key as i32) } < 0 {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            let _ = release_tx.send(SystemEvent::Compare(false));
+            COMPARING.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        let _ = tx.send(SystemEvent::Compare(false));
+        COMPARING.store(false, Ordering::Release);
+    }
 }
 
 unsafe extern "system" fn win_event_proc(
@@ -157,23 +204,7 @@ unsafe fn foreground_from_window(hwnd: HWND) -> Foreground {
         crate::backend::device_from_monitor(monitor)
     };
 
-    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok();
-    let path = process.and_then(|process| {
-        let mut buffer = vec![0u16; 1024];
-        let mut size = buffer.len() as u32;
-        QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            windows::core::PWSTR(buffer.as_mut_ptr()),
-            &mut size,
-        )
-        .ok()
-        .map(|_| String::from_utf16_lossy(&buffer[..size as usize]))
-    });
-    if let Some(process) = process {
-        let _ = windows::Win32::Foundation::CloseHandle(process);
-    }
-
+    let path = super::process_image_path(pid);
     let exe = path
         .as_deref()
         .and_then(|p| std::path::Path::new(p).file_stem())

@@ -1,34 +1,33 @@
 #![windows_subsystem = "windows"]
 
-mod app;
-mod autostart;
 mod backend;
-mod branding;
 mod config;
-mod events;
-mod i18n;
-mod icons;
-mod import;
+mod gamma;
 mod logging;
 mod model;
-mod processes;
+mod night;
 mod profile;
-mod resolution;
-mod single_instance;
-mod theme;
-mod tray;
-mod widgets;
+mod transfer;
+mod ui;
+mod win;
 mod worker;
 
-use app::{App, CoreHandle};
 use backend::ColorBackend;
 use backend::detect::detect;
-use events::SystemEvent;
-use resolution::Win32Resolution;
-use single_instance::InstanceGuard;
-use std::sync::mpsc;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
-use worker::{AppState, Command, Worker};
+use ui::{App, CoreHandle};
+use win::events::{self, SystemEvent};
+use win::gamma::Win32Gamma;
+use win::message_box;
+use win::resolution::Win32Resolution;
+use win::single_instance::InstanceGuard;
+use worker::{AppState, Command, FocusDebounce, Worker};
+
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+const NIGHT_TICK: Duration = Duration::from_secs(30);
+const NIGHT_FADE_TICK: Duration = Duration::from_secs(1);
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -41,7 +40,7 @@ fn main() -> eframe::Result<()> {
     let _guard = match InstanceGuard::acquire() {
         Some(guard) => guard,
         None => {
-            single_instance::message_box("SETTColor já está em execução.", "SETTColor");
+            message_box("SETTColor já está em execução.", "SETTColor");
             return Ok(());
         }
     };
@@ -68,7 +67,7 @@ fn main() -> eframe::Result<()> {
                                 display.device,
                                 display.name,
                                 display.primary,
-                                display.caps.saturation
+                                display.caps.range(model::Attr::Saturation)
                             );
                         }
                     }
@@ -86,7 +85,7 @@ fn main() -> eframe::Result<()> {
         if attach_console() {
             print!("{text}");
         } else {
-            single_instance::message_box(
+            message_box(
                 &format!("Diagnóstico salvo em:\n{}\n\n{}", path.display(), text),
                 "SETTColor — diagnóstico",
             );
@@ -117,7 +116,12 @@ fn main() -> eframe::Result<()> {
     let (state_tx, state_rx) = mpsc::channel::<AppState>();
     let (event_tx, event_rx) = mpsc::channel::<SystemEvent>();
 
-    if let Err(e) = events::spawn(event_tx, &config.hotkey, &config.cycle_hotkey) {
+    let hotkeys = events::Hotkeys {
+        toggle: &config.hotkey,
+        cycle: &config.cycle_hotkey,
+        compare: &config.compare_hotkey,
+    };
+    if let Err(e) = events::spawn(event_tx, hotkeys) {
         logging::log(&format!("event thread: {e}"));
     }
 
@@ -128,6 +132,7 @@ fn main() -> eframe::Result<()> {
                 SystemEvent::Focus(fg) => Command::Foreground(fg),
                 SystemEvent::ToggleBoost => Command::ToggleBoost,
                 SystemEvent::CycleProfile => Command::CycleProfile,
+                SystemEvent::Compare(on) => Command::Compare(on),
                 SystemEvent::HotkeyStatus(ok) => Command::HotkeyStatus(ok),
             };
             if bridge_tx.send(command).is_err() {
@@ -140,7 +145,7 @@ fn main() -> eframe::Result<()> {
     let config_path = config::config_path();
     let app_title = "SETTColor";
     let window_icon = eframe::egui::IconData {
-        rgba: branding::icon_rgba(64),
+        rgba: ui::branding::icon_rgba(64),
         width: 64,
         height: 64,
     };
@@ -160,79 +165,30 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             let app_config = worker_config.clone();
-            let core = backend.map(|backend| {
+            let core = backend.and_then(|backend| {
                 let ctx = cc.egui_ctx.clone();
                 let thread_config = worker_config.clone();
-                let config_path = config_path.clone();
-                std::thread::Builder::new()
+                let worker = std::thread::Builder::new()
                     .name("settcolor-worker".into())
                     .spawn(move || {
-                        let mut worker =
-                            match Worker::new(backend, Win32Resolution, thread_config.clone()) {
-                                Ok(worker) => worker,
-                                Err(e) => {
-                                    logging::log(&format!("worker init: {e}"));
-                                    let _ = state_tx.send(AppState {
-                                        displays: Vec::new(),
-                                        active_profile: None,
-                                        active_index: None,
-                                        boost: true,
-                                        hotkey_ok: true,
-                                        config: thread_config,
-                                        warnings: vec![e],
-                                    });
-                                    return;
-                                }
-                            };
-                        let _ = state_tx.send(worker.state());
-                        let mut last_save = Instant::now();
-                        while let Ok(first) = cmd_rx.recv() {
-                            let mut commands = vec![first];
-                            while let Ok(next) = cmd_rx.try_recv() {
-                                commands.push(next);
+                        let gamma = Win32Gamma::new();
+                        match Worker::new(backend, Win32Resolution, gamma, thread_config.clone()) {
+                            Ok(worker) => run_worker(worker, cmd_rx, state_tx, ctx, config_path),
+                            Err(e) => {
+                                logging::log(&format!("worker init: {e}"));
+                                let mut state = AppState::empty(thread_config);
+                                state.warnings.push(e);
+                                let _ = state_tx.send(state);
                             }
-                            let mut shutdown = false;
-                            for command in commands {
-                                match command {
-                                    Command::Shutdown => shutdown = true,
-                                    other => worker.handle(other),
-                                }
-                            }
-                            if shutdown {
-                                worker.restore_on_exit();
-                                if let Err(e) = config::save(&worker.config, &config_path) {
-                                    logging::log(&format!("save config: {e}"));
-                                }
-                                let _ = state_tx.send(worker.state());
-                                break;
-                            }
-                            if worker.take_dirty()
-                                && last_save.elapsed() > Duration::from_millis(500)
-                            {
-                                last_save = Instant::now();
-                                if let Err(e) = config::save(&worker.config, &config_path) {
-                                    logging::log(&format!("save config: {e}"));
-                                }
-                            }
-                            let _ = state_tx.send(worker.state());
-                            ctx.request_repaint();
                         }
                     })
                     .ok()?;
-
                 Some(CoreHandle {
-                    tx: cmd_tx.clone(),
+                    tx: cmd_tx,
                     rx: state_rx,
+                    worker,
                 })
             });
-
-            let core = match core {
-                Some(core) => core,
-                None => {
-                    let _ = cmd_tx.send(Command::Shutdown);
-                    None
-                }
-            };
 
             Ok(Box::new(App::new(
                 cc,
@@ -247,12 +203,106 @@ fn main() -> eframe::Result<()> {
     );
     if let Err(error) = &result {
         logging::log(&format!("run_native: {error}"));
-        single_instance::message_box(
+        message_box(
             &format!("Falha ao iniciar a interface:\n{error}"),
             "SETTColor",
         );
     }
     result
+}
+
+fn run_worker(
+    mut worker: Worker<Box<dyn ColorBackend>, Win32Resolution, Win32Gamma>,
+    commands: Receiver<Command>,
+    states: Sender<AppState>,
+    ctx: eframe::egui::Context,
+    config_path: PathBuf,
+) {
+    let save = |worker: &Worker<_, _, _>| {
+        if let Err(e) = config::save(&worker.config, &config_path) {
+            logging::log(&format!("save config: {e}"));
+        }
+    };
+    let _ = states.send(worker.state());
+    let mut save_at: Option<Instant> = None;
+    let mut focus = FocusDebounce::default();
+    let mut night_at = Some(Instant::now());
+    let mut night_kelvin = gamma::NEUTRAL_KELVIN;
+    loop {
+        let deadline = [save_at, focus.deadline(), night_at]
+            .into_iter()
+            .flatten()
+            .min();
+        let received = match deadline {
+            Some(at) => match commands.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(command) => Some(command),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match commands.recv() {
+                Ok(command) => Some(command),
+                Err(_) => break,
+            },
+        };
+
+        let mut changed = false;
+        let mut shutdown = false;
+        for command in received.into_iter().chain(commands.try_iter()) {
+            match command {
+                Command::Shutdown => shutdown = true,
+                Command::Foreground(fg) => {
+                    let delay = Duration::from_millis(worker.config.focus_delay_ms.into());
+                    if let Some(fg) = focus.push(fg, Instant::now(), delay) {
+                        changed |= worker.handle(Command::Foreground(fg));
+                    }
+                }
+                Command::SetNight(night) => {
+                    night_at = Some(Instant::now());
+                    changed |= worker.handle(Command::SetNight(night));
+                }
+                other => changed |= worker.handle(other),
+            }
+        }
+
+        if shutdown {
+            worker.restore_on_exit();
+            save(&worker);
+            let _ = states.send(worker.state());
+            return;
+        }
+
+        let now = Instant::now();
+        if let Some(fg) = focus.due(now) {
+            changed |= worker.handle(Command::Foreground(fg));
+        }
+        if night_at.is_some_and(|at| at <= now) {
+            let (kelvin, fading) =
+                night::kelvin_at(&worker.config.night, win::local_minute_of_day());
+            if kelvin != night_kelvin {
+                night_kelvin = kelvin;
+                changed |= worker.handle(Command::NightKelvin(kelvin));
+            }
+            night_at = worker
+                .config
+                .night
+                .enabled
+                .then(|| now + if fading { NIGHT_FADE_TICK } else { NIGHT_TICK });
+        }
+        if worker.take_dirty() {
+            save_at.get_or_insert(now + SAVE_DEBOUNCE);
+        }
+        if save_at.is_some_and(|at| at <= now) {
+            save(&worker);
+            save_at = None;
+        }
+        if changed {
+            let _ = states.send(worker.state());
+            ctx.request_repaint();
+        }
+    }
+    if save_at.is_some() {
+        save(&worker);
+    }
 }
 
 fn attach_console() -> bool {

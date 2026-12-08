@@ -1,7 +1,6 @@
 use eframe::egui;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke};
 
-pub const ACCENT: Color32 = Color32::from_rgb(212, 175, 55);
 pub const DANGER: Color32 = Color32::from_rgb(248, 81, 73);
 pub const DANGER_HOVER: Color32 = Color32::from_rgb(255, 123, 114);
 pub const MUTED: Color32 = Color32::from_rgb(139, 148, 158);
@@ -20,8 +19,8 @@ pub fn install(ctx: &egui::Context) {
     visuals.window_stroke = Stroke::new(1.0_f32, Color32::from_rgb(42, 46, 55));
     visuals.window_corner_radius = CornerRadius::same(8);
     visuals.menu_corner_radius = CornerRadius::same(8);
-    visuals.hyperlink_color = ACCENT;
-    visuals.selection.bg_fill = Color32::from_rgb(212, 175, 55);
+    visuals.hyperlink_color = GOLD;
+    visuals.selection.bg_fill = GOLD;
     visuals.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(24, 20, 8));
 
     visuals.widgets.noninteractive.bg_fill = visuals.panel_fill;

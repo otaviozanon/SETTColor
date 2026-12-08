@@ -1,12 +1,21 @@
 use crate::backend::ColorBackend;
-use crate::config::{Config, Profile};
-use crate::model::{Attr, ColorValues, Display, DisplayMode};
+use crate::config::{Config, NightMode, Profile};
+use crate::gamma::{GammaCurve, NEUTRAL_KELVIN};
+use crate::model::{ALL_ATTRS, Attr, ColorValues, Display, DisplayMode, GAMMA_ATTRS};
 use crate::profile::{Foreground, match_profile};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 pub trait ResolutionOps: Send {
     fn current(&mut self, device: &str) -> std::result::Result<DisplayMode, String>;
     fn apply(&mut self, device: &str, mode: &DisplayMode) -> std::result::Result<(), String>;
+}
+
+pub trait GammaOps: Send {
+    /// Remembers the current ramp of `device`; returns false if the device has no gamma ramp.
+    fn capture(&mut self, device: &str) -> bool;
+    fn apply(&mut self, device: &str, curve: &GammaCurve) -> std::result::Result<(), String>;
+    fn restore_all(&mut self);
 }
 
 #[derive(Clone, Copy)]
@@ -32,13 +41,20 @@ pub enum Command {
     },
     SetAutostart(bool),
     SetLanguage(crate::config::Language),
+    SetGpu(crate::config::GpuChoice),
+    SetFocusDelay(u32),
+    SetNotifications(bool),
+    SetNight(NightMode),
+    NightKelvin(u32),
     ReplaceConfig(Box<Config>),
     HotkeyStatus(bool),
     SetHotkeys {
         toggle: String,
         cycle: String,
+        compare: String,
     },
     CycleProfile,
+    Compare(bool),
     Shutdown,
 }
 
@@ -50,19 +66,32 @@ pub struct DisplayState {
 
 pub struct AppState {
     pub displays: Vec<DisplayState>,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub active_profile: Option<String>,
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub active_index: Option<usize>,
     pub boost: bool,
     pub hotkey_ok: bool,
     pub config: Config,
     pub warnings: Vec<String>,
+    pub night_kelvin: u32,
 }
 
-pub struct Worker<B: ColorBackend, R: ResolutionOps> {
+impl AppState {
+    pub fn empty(config: Config) -> Self {
+        Self {
+            displays: Vec::new(),
+            active_profile: None,
+            boost: true,
+            hotkey_ok: true,
+            config,
+            warnings: Vec::new(),
+            night_kelvin: NEUTRAL_KELVIN,
+        }
+    }
+}
+
+pub struct Worker<B: ColorBackend, R: ResolutionOps, G: GammaOps> {
     backend: B,
     pub res: R,
+    gamma: G,
     pub config: Config,
     pub displays: Vec<Display>,
     current: BTreeMap<String, ColorValues>,
@@ -73,25 +102,37 @@ pub struct Worker<B: ColorBackend, R: ResolutionOps> {
     saved_modes: BTreeMap<String, DisplayMode>,
     pub warnings: Vec<String>,
     dirty: bool,
+    applied: u64,
+    night_kelvin: u32,
+    gamma_applied: BTreeMap<String, GammaCurve>,
 }
 
-impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
-    pub fn new(mut backend: B, res: R, mut config: Config) -> Result<Self, String> {
-        let displays = backend.displays().map_err(|e| e.to_string())?;
+impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
+    pub fn new(mut backend: B, res: R, mut gamma: G, mut config: Config) -> Result<Self, String> {
+        let mut displays = backend.displays().map_err(|e| e.to_string())?;
         let mut current = BTreeMap::new();
-        for display in &displays {
-            let values = backend.get(&display.device).unwrap_or_default();
+        for display in &mut displays {
+            let mut values = backend.get(&display.device).unwrap_or_default();
             if !config.desktop.colors.contains_key(&display.device) && !values.is_empty() {
                 config
                     .desktop
                     .colors
                     .insert(display.device.clone(), values.clone());
             }
+            if gamma.capture(&display.device) {
+                for attr in GAMMA_ATTRS {
+                    if let Some(range) = attr.gamma_range() {
+                        display.caps.set_range(attr, range);
+                        values.insert(attr, range.default);
+                    }
+                }
+            }
             current.insert(display.device.clone(), values);
         }
         Ok(Self {
             backend,
             res,
+            gamma,
             config,
             displays,
             current,
@@ -102,8 +143,12 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
             saved_modes: BTreeMap::new(),
             warnings: Vec::new(),
             dirty: false,
+            applied: 0,
+            night_kelvin: NEUTRAL_KELVIN,
+            gamma_applied: BTreeMap::new(),
         })
         .map(|mut worker| {
+            worker.seed_missing_desktop();
             worker.apply_desktop();
             worker
         })
@@ -113,7 +158,10 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
         std::mem::take(&mut self.dirty)
     }
 
-    pub fn handle(&mut self, command: Command) {
+    /// Returns whether the state visible to the UI may have changed.
+    pub fn handle(&mut self, command: Command) -> bool {
+        let focus_only = matches!(command, Command::Foreground(_));
+        let before = self.visible_state();
         match command {
             Command::Foreground(fg) => self.on_foreground(&fg),
             Command::ToggleBoost => {
@@ -145,6 +193,23 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
                 self.config.language = language;
                 self.dirty = true;
             }
+            Command::SetGpu(gpu) => {
+                self.config.gpu = gpu;
+                self.dirty = true;
+            }
+            Command::SetFocusDelay(ms) => {
+                self.config.focus_delay_ms = ms;
+                self.dirty = true;
+            }
+            Command::SetNotifications(on) => {
+                self.config.notifications = on;
+                self.dirty = true;
+            }
+            Command::SetNight(night) => {
+                self.config.night = night;
+                self.dirty = true;
+            }
+            Command::NightKelvin(kelvin) => self.night_kelvin = kelvin,
             Command::ReplaceConfig(config) => {
                 self.config = *config;
                 self.seed_missing_desktop();
@@ -154,39 +219,101 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
             Command::HotkeyStatus(ok) => {
                 self.hotkey_ok = ok;
             }
-            Command::SetHotkeys { toggle, cycle } => {
+            Command::SetHotkeys {
+                toggle,
+                cycle,
+                compare,
+            } => {
                 self.config.hotkey = toggle;
                 self.config.cycle_hotkey = cycle;
+                self.config.compare_hotkey = compare;
                 self.dirty = true;
             }
             Command::CycleProfile => self.cycle_profile(),
+            Command::Compare(true) => self.apply_defaults(),
+            Command::Compare(false) => self.reapply(),
             Command::Shutdown => {}
         }
+        self.refresh_all_gamma();
+        !focus_only || self.visible_state() != before
+    }
+
+    fn effective_kelvin(&self) -> u32 {
+        let in_game = self.active.is_some() && self.boost;
+        if in_game && self.config.night.pause_in_games {
+            NEUTRAL_KELVIN
+        } else {
+            self.night_kelvin
+        }
+    }
+
+    fn refresh_all_gamma(&mut self) {
+        let devices: Vec<String> = self
+            .displays
+            .iter()
+            .filter(|d| d.caps.supports(Attr::Midtones))
+            .map(|d| d.device.clone())
+            .collect();
+        for device in devices {
+            self.refresh_gamma(&device);
+        }
+    }
+
+    fn refresh_gamma(&mut self, device: &str) {
+        let values = self.current.get(device).cloned().unwrap_or_default();
+        let curve = GammaCurve::from_values(&values, self.effective_kelvin());
+        if self.gamma_applied.get(device) == Some(&curve) {
+            return;
+        }
+        match self.gamma.apply(device, &curve) {
+            Ok(()) => {
+                self.gamma_applied.insert(device.to_string(), curve);
+                self.applied += 1;
+            }
+            Err(e) => self.warn(e),
+        }
+    }
+
+    fn apply_defaults(&mut self) {
+        let displays = self.displays.clone();
+        for display in displays {
+            if self.config.affect_primary_only && !display.primary {
+                continue;
+            }
+            let defaults: ColorValues = ALL_ATTRS
+                .iter()
+                .filter_map(|&attr| display.caps.range(attr).map(|range| (attr, range.default)))
+                .collect();
+            self.apply_values(&display.device, defaults);
+        }
+    }
+
+    fn visible_state(&self) -> (Option<usize>, bool, usize, u64) {
+        (self.active, self.boost, self.warnings.len(), self.applied)
     }
 
     fn seed_missing_desktop(&mut self) {
         for display in &self.displays {
-            if let std::collections::btree_map::Entry::Vacant(entry) =
-                self.config.desktop.colors.entry(display.device.clone())
-            {
-                if let Some(values) = self.current.get(&display.device) {
-                    if !values.is_empty() {
-                        entry.insert(values.clone());
-                    }
-                }
+            let Some(values) = self.current.get(&display.device) else {
+                continue;
+            };
+            if values.is_empty() {
+                continue;
+            }
+            let desktop = self
+                .config
+                .desktop
+                .colors
+                .entry(display.device.clone())
+                .or_default();
+            for (attr, value) in values {
+                desktop.entry(*attr).or_insert(*value);
             }
         }
     }
 
     fn on_foreground(&mut self, fg: &Foreground) {
-        let matched = match_profile(&self.config.profiles, fg).map(|p| p as *const Profile);
-        let index = matched.and_then(|ptr| {
-            self.config
-                .profiles
-                .iter()
-                .position(|p| std::ptr::eq(p, ptr))
-        });
-        match index {
+        match match_profile(&self.config.profiles, fg) {
             Some(index) => {
                 let was_boost = self.boost;
                 self.boost = true;
@@ -209,12 +336,11 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
 
     fn apply_profile(&mut self, index: usize) {
         let profile = self.config.profiles[index].clone();
-        if !self.config.never_change_resolution {
-            if let Some(mode) = profile.resolution {
-                if let Some(device) = self.active_device.clone().or_else(|| self.primary_device()) {
-                    self.change_resolution(&device, mode);
-                }
-            }
+        if !self.config.never_change_resolution
+            && let Some(mode) = profile.resolution
+            && let Some(device) = self.active_device.clone().or_else(|| self.primary_device())
+        {
+            self.change_resolution(&device, mode);
         }
         let displays = self.displays.clone();
         for display in displays {
@@ -267,14 +393,27 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
         if delta.is_empty() {
             return;
         }
-        if let Err(e) = self.backend.set(device, &delta) {
-            self.warn(format!("{device}: {e}"));
-            return;
+        let (gamma, driver): (ColorValues, ColorValues) =
+            delta.into_iter().partition(|(attr, _)| attr.is_gamma());
+        if !driver.is_empty() {
+            match self.backend.set(device, &driver) {
+                Ok(()) => {
+                    self.current
+                        .entry(device.to_string())
+                        .or_default()
+                        .extend(driver);
+                    self.applied += 1;
+                }
+                Err(e) => self.warn(format!("{device}: {e}")),
+            }
         }
-        self.current
-            .entry(device.to_string())
-            .or_default()
-            .extend(delta);
+        if !gamma.is_empty() {
+            self.current
+                .entry(device.to_string())
+                .or_default()
+                .extend(gamma);
+            self.refresh_gamma(device);
+        }
     }
 
     fn cycle_profile(&mut self) {
@@ -405,6 +544,8 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
         self.boost = true;
         self.restore_resolutions();
         self.apply_desktop();
+        self.gamma.restore_all();
+        self.gamma_applied.clear();
     }
 
     pub fn state(&self) -> AppState {
@@ -425,11 +566,40 @@ impl<B: ColorBackend, R: ResolutionOps> Worker<B, R> {
                 .active
                 .and_then(|i| self.config.profiles.get(i))
                 .map(|p| p.name.clone()),
-            active_index: self.active,
             boost: self.boost,
             hotkey_ok: self.hotkey_ok,
             config: self.config.clone(),
             warnings: self.warnings.clone(),
+            night_kelvin: self.effective_kelvin(),
+        }
+    }
+}
+
+/// Holds the latest focus change until it has been stable for the configured delay.
+#[derive(Default)]
+pub struct FocusDebounce {
+    pending: Option<(Foreground, Instant)>,
+}
+
+impl FocusDebounce {
+    pub fn push(&mut self, fg: Foreground, now: Instant, delay: Duration) -> Option<Foreground> {
+        if delay.is_zero() {
+            self.pending = None;
+            return Some(fg);
+        }
+        self.pending = Some((fg, now + delay));
+        None
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|(_, at)| *at)
+    }
+
+    pub fn due(&mut self, now: Instant) -> Option<Foreground> {
+        if self.deadline().is_some_and(|at| at <= now) {
+            self.pending.take().map(|(fg, _)| fg)
+        } else {
+            None
         }
     }
 }
@@ -494,27 +664,58 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct MockGamma {
+        supported: bool,
+        applied: BTreeMap<String, GammaCurve>,
+        restored: bool,
+    }
+
+    impl GammaOps for MockGamma {
+        fn capture(&mut self, _device: &str) -> bool {
+            self.supported
+        }
+
+        fn apply(&mut self, device: &str, curve: &GammaCurve) -> std::result::Result<(), String> {
+            self.applied.insert(device.to_string(), *curve);
+            Ok(())
+        }
+
+        fn restore_all(&mut self) {
+            self.restored = true;
+            self.applied.clear();
+        }
+    }
+
     const D1: &str = r"\\.\DISPLAY1";
     const D2: &str = r"\\.\DISPLAY2";
 
     fn display(device: &str, primary: bool) -> Display {
+        let mut caps = crate::model::Caps::default();
+        caps.set_range(
+            Attr::Saturation,
+            crate::model::Range {
+                min: 0,
+                max: 200,
+                default: 100,
+                step: 1,
+            },
+        );
         Display {
             device: device.into(),
             name: device.into(),
             primary,
-            caps: crate::model::Caps {
-                saturation: Some(crate::model::Range {
-                    min: 0,
-                    max: 200,
-                    default: 100,
-                    step: 1,
-                }),
-                ..Default::default()
-            },
+            caps,
         }
     }
 
-    fn test_worker() -> Worker<MockBackend, MockRes> {
+    type TestWorker = Worker<MockBackend, MockRes, MockGamma>;
+
+    fn test_worker() -> TestWorker {
+        test_worker_with_gamma(false)
+    }
+
+    fn test_worker_with_gamma(supported: bool) -> TestWorker {
         let mut backend = MockBackend {
             displays: vec![display(D1, true), display(D2, false)],
             ..Default::default()
@@ -541,10 +742,14 @@ mod tests {
             colors: [(D1.into(), ColorValues::from([(Attr::Saturation, 160)]))].into(),
             resolution: None,
         });
-        Worker::new(backend, MockRes::default(), config).unwrap()
+        let gamma = MockGamma {
+            supported,
+            ..Default::default()
+        };
+        Worker::new(backend, MockRes::default(), gamma, config).unwrap()
     }
 
-    fn test_worker_with_resolution() -> Worker<MockBackend, MockRes> {
+    fn test_worker_with_resolution() -> TestWorker {
         let mut worker = test_worker();
         worker.config.profiles[0].resolution = Some(DisplayMode {
             width: 1280,
@@ -723,7 +928,7 @@ mod tests {
         w.handle(Command::RemoveProfile(0));
 
         assert_eq!(w.state().active_profile.as_deref(), Some("Second"));
-        assert_eq!(w.state().active_index, Some(0));
+        assert_eq!(w.active, Some(0));
         assert_eq!(w.state().displays[0].current[&Attr::Saturation], 180);
     }
 
@@ -743,5 +948,154 @@ mod tests {
 
         assert_eq!(w.state().active_profile.as_deref(), Some("CS2"));
         assert_eq!(w.state().displays[0].current[&Attr::Saturation], 160);
+    }
+
+    #[test]
+    fn compare_shows_driver_defaults_then_restores_profile() {
+        let mut w = test_worker();
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 160);
+        w.handle(Command::Compare(true));
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 100);
+        w.handle(Command::Compare(false));
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 160);
+        assert_eq!(w.state().active_profile.as_deref(), Some("CS2"));
+    }
+
+    #[test]
+    fn compare_respects_primary_only() {
+        let mut w = test_worker();
+        w.config.affect_primary_only = true;
+        w.config
+            .desktop
+            .colors
+            .insert(D2.into(), ColorValues::from([(Attr::Saturation, 130)]));
+        w.backend
+            .values
+            .insert(D2.into(), ColorValues::from([(Attr::Saturation, 130)]));
+        w.current
+            .insert(D2.into(), ColorValues::from([(Attr::Saturation, 130)]));
+        w.handle(Command::Compare(true));
+        assert_eq!(w.state().displays[1].current[&Attr::Saturation], 130);
+    }
+
+    fn set_desktop(w: &mut TestWorker, attr: Attr, value: i32) {
+        w.handle(Command::SetColor {
+            profile: ProfileRef::Desktop,
+            device: D1.into(),
+            attr,
+            value,
+        });
+    }
+
+    #[test]
+    fn gamma_attrs_bypass_the_driver_backend() {
+        let mut w = test_worker_with_gamma(true);
+        set_desktop(&mut w, Attr::Shadows, 20);
+        assert!(
+            w.backend
+                .sets
+                .iter()
+                .all(|(_, v)| !v.contains_key(&Attr::Shadows))
+        );
+        assert_eq!(w.gamma.applied[D1].shadows, 0.2);
+        assert_eq!(w.state().displays[0].current[&Attr::Shadows], 20);
+    }
+
+    #[test]
+    fn gamma_attrs_unavailable_without_gamma_ramp() {
+        let mut w = test_worker();
+        set_desktop(&mut w, Attr::Shadows, 20);
+        assert!(w.gamma.applied.is_empty());
+        assert!(!w.displays[0].caps.supports(Attr::Shadows));
+    }
+
+    #[test]
+    fn profile_gamma_reverts_to_desktop_on_exit() {
+        let mut w = test_worker_with_gamma(true);
+        w.config.profiles[0]
+            .colors
+            .get_mut(D1)
+            .unwrap()
+            .insert(Attr::Midtones, 150);
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(w.gamma.applied[D1].midtones, 1.5);
+        w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert_eq!(w.gamma.applied[D1].midtones, 1.0);
+    }
+
+    #[test]
+    fn night_mode_pauses_while_a_game_profile_is_active() {
+        let mut w = test_worker_with_gamma(true);
+        w.handle(Command::NightKelvin(3400));
+        assert_eq!(w.gamma.applied[D1].kelvin, 3400);
+        assert_eq!(w.gamma.applied[D2].kelvin, 3400);
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(w.gamma.applied[D1].kelvin, 6500);
+        w.config.night.pause_in_games = false;
+        w.handle(Command::NightKelvin(3400));
+        assert_eq!(w.gamma.applied[D1].kelvin, 3400);
+    }
+
+    #[test]
+    fn exit_restores_original_gamma_ramps() {
+        let mut w = test_worker_with_gamma(true);
+        w.handle(Command::NightKelvin(3400));
+        w.restore_on_exit();
+        assert!(w.gamma.restored);
+        assert!(w.gamma.applied.is_empty());
+    }
+
+    #[test]
+    fn focus_debounce_keeps_only_the_stable_window() {
+        let mut debounce = FocusDebounce::default();
+        let start = Instant::now();
+        let delay = Duration::from_millis(300);
+        assert!(
+            debounce
+                .push(fg(r"C:\discord.exe", "discord"), start, delay)
+                .is_none()
+        );
+        let later = start + Duration::from_millis(100);
+        assert!(
+            debounce
+                .push(fg(r"C:\games\cs2.exe", "cs2"), later, delay)
+                .is_none()
+        );
+        assert!(debounce.due(start + Duration::from_millis(350)).is_none());
+        let fired = debounce.due(later + delay).unwrap();
+        assert_eq!(fired.exe.as_deref(), Some("cs2"));
+        assert!(debounce.deadline().is_none());
+    }
+
+    #[test]
+    fn focus_debounce_zero_delay_is_immediate() {
+        let mut debounce = FocusDebounce::default();
+        let now = Instant::now();
+        assert!(
+            debounce
+                .push(fg(r"C:\games\cs2.exe", "cs2"), now, Duration::ZERO)
+                .is_some()
+        );
+        assert!(debounce.deadline().is_none());
+    }
+
+    #[test]
+    fn focus_change_reports_only_visible_changes() {
+        let mut w = test_worker();
+        assert!(!w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer"
+        ))));
+        assert!(w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2"))));
+        assert!(!w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2"))));
+        assert!(w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer"
+        ))));
+        assert!(w.handle(Command::SetAutostart(true)));
     }
 }

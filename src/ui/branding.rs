@@ -23,13 +23,14 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
                     }
                 }
             }
-            let index = ((y * size + x) * 4) as usize;
-            if samples > 0 {
-                rgba[index] = (red / samples) as u8;
-                rgba[index + 1] = (green / samples) as u8;
-                rgba[index + 2] = (blue / samples) as u8;
-                rgba[index + 3] = ((samples * 255) / (SUPERSAMPLE * SUPERSAMPLE)) as u8;
+            if samples == 0 {
+                continue;
             }
+            let index = ((y * size + x) * 4) as usize;
+            rgba[index] = (red / samples) as u8;
+            rgba[index + 1] = (green / samples) as u8;
+            rgba[index + 2] = (blue / samples) as u8;
+            rgba[index + 3] = ((samples * 255) / (SUPERSAMPLE * SUPERSAMPLE)) as u8;
         }
     }
 

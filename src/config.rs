@@ -15,6 +15,7 @@ pub enum GpuChoice {
     Auto,
     Amd,
     Nvidia,
+    Generic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -26,6 +27,37 @@ pub enum Language {
     PtBr,
     #[serde(rename = "en")]
     En,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NightMode {
+    pub enabled: bool,
+    /// Minutes after midnight.
+    pub start: u16,
+    pub end: u16,
+    pub kelvin: u32,
+    pub bedtime_enabled: bool,
+    pub bedtime_start: u16,
+    pub bedtime_kelvin: u32,
+    pub fast_transition: bool,
+    pub pause_in_games: bool,
+}
+
+impl Default for NightMode {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start: 19 * 60,
+            end: 7 * 60,
+            kelvin: 3400,
+            bedtime_enabled: false,
+            bedtime_start: 23 * 60,
+            bedtime_kelvin: 2700,
+            fast_transition: false,
+            pause_in_games: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -53,15 +85,24 @@ pub struct Config {
     pub hotkey: String,
     #[serde(default = "default_cycle_hotkey")]
     pub cycle_hotkey: String,
+    #[serde(default = "default_compare_hotkey")]
+    pub compare_hotkey: String,
     pub autostart: bool,
     pub affect_primary_only: bool,
     pub never_change_resolution: bool,
+    pub focus_delay_ms: u32,
+    pub notifications: bool,
+    pub night: NightMode,
     pub desktop: DesktopProfile,
     pub profiles: Vec<Profile>,
 }
 
 fn default_cycle_hotkey() -> String {
     "Ctrl+Alt+C".to_string()
+}
+
+fn default_compare_hotkey() -> String {
+    "Ctrl+Alt+B".to_string()
 }
 
 impl Default for Config {
@@ -72,9 +113,13 @@ impl Default for Config {
             language: Language::Auto,
             hotkey: "Ctrl+Alt+V".into(),
             cycle_hotkey: default_cycle_hotkey(),
+            compare_hotkey: default_compare_hotkey(),
             autostart: false,
             affect_primary_only: false,
             never_change_resolution: false,
+            focus_delay_ms: 300,
+            notifications: true,
+            night: NightMode::default(),
             desktop: DesktopProfile::default(),
             profiles: Vec::new(),
         }
@@ -162,20 +207,12 @@ pub fn save(config: &Config, path: &Path) -> std::io::Result<()> {
     replace_file(&tmp, path)
 }
 
-#[cfg(windows)]
 fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
+    use crate::win::wide;
     use windows::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
     use windows::core::PCWSTR;
-
-    fn wide(path: &Path) -> Vec<u16> {
-        path.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
 
     let from_w = wide(from);
     let to_w = wide(to);
@@ -193,18 +230,18 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-pub fn config_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
+fn appdata() -> PathBuf {
+    std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("SETTColor").join("config.json")
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub fn old_config_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("vibranceGUI")
+pub fn app_dir() -> PathBuf {
+    appdata().join("SETTColor")
+}
+
+pub fn config_path() -> PathBuf {
+    app_dir().join("config.json")
 }
 
 #[cfg(test)]

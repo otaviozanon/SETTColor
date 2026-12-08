@@ -1,6 +1,6 @@
+use super::wide;
 use eframe::egui;
 use std::ffi::c_void;
-use std::os::windows::ffi::OsStrExt;
 use windows::Win32::Graphics::Gdi::{
     BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HGDIOBJ, ReleaseDC,
@@ -11,14 +11,11 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO
 use windows::core::PCWSTR;
 
 pub fn load_icon(path: &str) -> Option<egui::ColorImage> {
-    let wide: Vec<u16> = std::ffi::OsStr::new(path)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let path = wide(path);
     let mut info = SHFILEINFOW::default();
     let ok = unsafe {
         SHGetFileInfoW(
-            PCWSTR(wide.as_ptr()),
+            PCWSTR(path.as_ptr()),
             FILE_ATTRIBUTE_NORMAL,
             Some(&mut info),
             std::mem::size_of::<SHFILEINFOW>() as u32,
@@ -94,12 +91,12 @@ unsafe fn icon_to_image(
     }
 
     let mut has_alpha = false;
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         has_alpha |= pixel[3] != 0;
     }
     if !has_alpha {
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
     }

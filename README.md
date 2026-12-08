@@ -1,95 +1,47 @@
 # SETTColor
 
-![SETTColor](docs/screenshot.png)
+Per-game color profiles for Windows. SETTColor boosts saturation (digital vibrance) and, optionally, changes the resolution when a game gets focus — then restores everything when you leave it. A Rust rewrite of [vibranceGUI](https://github.com/juv/vibranceGUI), with no bundled third-party DLLs.
 
-Utilitário Windows 64-bit que troca saturação/digital vibrance e, opcionalmente, resolução quando um jogo ganha foco — e restaura tudo ao sair. Reescrita em Rust do [vibranceGUI](https://github.com/juv/vibranceGUI), sem a DLL C++ fechada.
+![SETTColor](assets/screenshot.png)
 
-## Status
+## Download
 
-- **AMD (ADL)**: testado em RX 5700 XT, driver 32.0.21045.29003. Saturação, brilho, contraste e matiz.
-- **NVIDIA (NVAPI direto)**: implementado, **não validado em hardware NVIDIA** nesta máquina. Use [`docs/nvidia-test-checklist.md`](docs/nvidia-test-checklist.md).
-- Um backend por execução. Em máquina híbrida, force `gpu` no config se necessário.
+Grab `SETTColor.exe` from [Releases](../../releases/latest) and run it. Single portable executable, no installer.
 
-## Requisitos
+Requires Windows 10/11 x64.
 
-- Windows 10/11 x64.
-- Driver AMD (ADL) ou NVIDIA (NVAPI).
-- Para compilar: Rust estável com toolchain MSVC.
+## GPU support
 
-## Compilar e rodar
+| GPU                      | Color controls                                             |
+| ------------------------ | ---------------------------------------------------------- |
+| AMD                      | Saturation, brightness, contrast, hue                      |
+| NVIDIA                   | Digital vibrance, hue (not yet validated on real hardware) |
+| Intel / laptops / others | Saturation unavailable; gamma controls still work          |
 
-```bash
-cargo build --release
-target/release/settcolor.exe
-```
+Every GPU also gets the gamma controls under **Advanced**: shadows, midtones, highlights and RGB gain. If the machine is hybrid, pick the GPU manually in **Settings → General**.
 
-Build de desenvolvimento:
+## Features
 
-```bash
-cargo run
-```
+- **Per-game profiles** with independent values for each monitor.
+- **User presets**: Default, Competitive, Vivid, Cinema.
+- **Resolution switching** per profile, restored when you exit the game.
+- **Night mode** with a schedule and bedtime step, f.lux style.
+- **Pause in games** option for night mode.
+- **Compare**: hold a key to preview the original colors.
+- **Import/export** profiles as JSON.
+- **Tray app**: optional start with Windows, close-to-tray, and a notice when the profile changes.
+- **Bilingual UI**: follows the Windows language (PT-BR / EN).
 
-Diagnóstico sem abrir a UI:
+## Shortcuts
 
-```bash
-cargo run -- --diagnose
-```
+| Keys                | Action               |
+| ------------------- | -------------------- |
+| `Ctrl+Alt+V`        | Profiles on/off      |
+| `Ctrl+Alt+C`        | Next profile         |
+| `Ctrl+Alt+B` (hold) | Show original colors |
 
-Saída de exemplo:
+All shortcuts can be changed in **Settings → Shortcuts**.
 
-```
-ADL: ok
-NVAPI: backend indisponível: nvapi64.dll: LoadLibraryExW failed
-2 display(s) via Amd
-Amd  \\.\DISPLAY1  SPRO24  primary=true ...
-```
+## License
 
-## Uso
-
-- **Desktop**: valores aplicados quando nenhum perfil está em foco.
-- **Perfis**: escolha o `.exe` (ou um processo em execução). Cada perfil tem valores por monitor.
-- **Saturação/Brilho/Contraste/Matiz**: só aparecem os atributos suportados pela GPU. O botão **Padrão** volta ao valor do driver.
-- **Resolução**: opcional por perfil; aplica no monitor da janela do jogo e restaura ao sair.
-- **Perfis ON/OFF** (`Ctrl+Alt+V`): quando OFF, mantém o perfil Desktop aplicado até você focar um jogo novamente.
-- **Trocar de perfil** (`Ctrl+Alt+C`): passa para o próximo perfil da lista. Ambos os atalhos podem ser alterados em Configurações, inclusive F1–F12 sozinhos, ou removidos com a lixeira; use **Reiniciar agora** para aplicar.
-- **Bandeja**: clique esquerdo no ícone mostra a janela. Menu: **Mostrar** e **Sair**. Fechar a janela esconde para a bandeja.
-- **Autostart**: em Configurações, via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, sem admin.
-- **Importação na primeira execução:** se encontrar `vibranceGUI.ini` + `applicationData.xml`, oferece converter os perfis. Não há mais botão manual.
-
-## Arquivos
-
-- Config: `%APPDATA%\SETTColor\config.json`
-- Log: `%APPDATA%\SETTColor\settcolor.log`
-- Marcador de import: `%APPDATA%\SETTColor\imported`
-
-## Limitações conhecidas
-
-- NVIDIA brilho/contraste não existe via NVAPI; a UI esconde.
-- HDR não é tratado de forma especial.
-- Fechar o app à força (Task Manager) não restaura a saturação; inicie-o de novo para reaplicar o Desktop.
-- Resolução em fullscreen exclusivo pode ser sobrescrita pelo jogo; a restauração ao sair continua valendo.
-- Um backend por execução (escolha em Configurações, requer reiniciar).
-
-## Estrutura
-
-```
-src/
-  main.rs        # entrada, single instance, worker thread, bandeja
-  app.rs         # UI egui, sidebar, editor, configurações
-  backend/       # AMD (ADL) e NVIDIA (NVAPI)
-  config.rs      # config.json, defaults, paths
-  model.rs       # atributos, displays, ranges
-  profile.rs     # detecção de processo em foco
-  worker.rs      # máquina de estado de perfis/cores/resolução
-  events.rs      # hotkeys e eventos de sistema
-  import.rs      # importação do vibranceGUI antigo
-  resolution.rs  # troca/restauração de resolução
-  tray.rs        # bandeja Win32
-  autostart.rs   # início com Windows
-  i18n.rs        # PT-BR/EN
-  theme.rs, widgets.rs, icons.rs, branding.rs, logging.rs, processes.rs, single_instance.rs
-assets/icon.ico
-tests/fixtures/  # arquivos do vibranceGUI usados nos testes de import
-```
-
-Licença: não definida.
+MIT. See [LICENSE](LICENSE).

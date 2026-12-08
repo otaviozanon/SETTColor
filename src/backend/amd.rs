@@ -209,27 +209,12 @@ impl AmdBackend {
 
             let primary = primary_device();
             let mut displays = Vec::new();
-            let debug = std::env::var_os("SETTCOLOR_DEBUG_ADL").is_some();
-            if debug {
-                eprintln!("ADL adapters: {count}, primary={primary:?}");
-            }
 
             for adapter in adapters
                 .info
                 .iter()
                 .take(count.clamp(0, ADL_MAX_ADAPTERS as i32) as usize)
             {
-                if debug {
-                    eprintln!(
-                        "  adapter idx={} vendor={:#x} name={:?} display={:?} present={} exist={}",
-                        adapter.adapter_index,
-                        adapter.vendor_id,
-                        cstr(&adapter.adapter_name),
-                        cstr(&adapter.display_name),
-                        adapter.present,
-                        adapter.exist,
-                    );
-                }
                 if adapter.vendor_id != 1002 || adapter.adapter_index < 0 {
                     continue;
                 }
@@ -252,14 +237,6 @@ impl AmdBackend {
 
                 for index in 0..display_count.max(0) {
                     let info = std::ptr::read(display_ptr.add(index as usize));
-                    if debug {
-                        eprintln!(
-                            "    display[{index}] logical={} logical_adapter={} name={:?}",
-                            info.display_id.logical_index,
-                            info.display_id.logical_adapter,
-                            cstr(&info.display_name)
-                        );
-                    }
                     if info.display_id.logical_adapter != adapter.adapter_index {
                         continue;
                     }
@@ -275,11 +252,6 @@ impl AmdBackend {
                         &mut caps_bits,
                         &mut caps_valid,
                     );
-                    if debug {
-                        eprintln!(
-                            "      caps_status={caps_status} caps={caps_bits} valid={caps_valid}"
-                        );
-                    }
                     if caps_status == ADL_OK {
                         let supported = caps_bits & caps_valid;
                         for (attr, bit) in ATTRS {
@@ -313,11 +285,7 @@ impl AmdBackend {
                         }
                     }
 
-                    if caps.saturation.is_none()
-                        && caps.brightness.is_none()
-                        && caps.contrast.is_none()
-                        && caps.hue.is_none()
-                    {
+                    if !caps.has_driver_attrs() {
                         continue;
                     }
 

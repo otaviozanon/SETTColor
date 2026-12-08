@@ -1,10 +1,13 @@
+use super::wide;
 use eframe::egui;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -28,6 +31,7 @@ const ID_QUIT: usize = 2;
 static SENDER: OnceLock<Sender<TrayAction>> = OnceLock::new();
 static LABELS: OnceLock<(Vec<u16>, Vec<u16>)> = OnceLock::new();
 static CONTEXT: OnceLock<egui::Context> = OnceLock::new();
+static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 
 pub fn spawn(
     tx: Sender<TrayAction>,
@@ -42,6 +46,32 @@ pub fn spawn(
         .name("settcolor-tray".into())
         .spawn(move || unsafe { run_loop() })
         .map(|_| ())
+}
+
+/// Shows a passive balloon next to the tray icon. Windows defers it while a fullscreen game runs.
+pub fn notify(title: &str, text: &str) {
+    let hwnd = TRAY_HWND.load(Ordering::Acquire);
+    if hwnd == 0 {
+        return;
+    }
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: HWND(hwnd as *mut _),
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO | NIIF_NOSOUND,
+        ..Default::default()
+    };
+    copy_truncated(&mut data.szInfoTitle, title);
+    copy_truncated(&mut data.szInfo, text);
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+}
+
+fn copy_truncated(target: &mut [u16], text: &str) {
+    let source = wide(text);
+    let len = source.len().min(target.len() - 1);
+    target[..len].copy_from_slice(&source[..len]);
+    target[len] = 0;
 }
 
 #[allow(unsafe_op_in_unsafe_fn)]
@@ -86,11 +116,10 @@ unsafe fn run_loop() {
         hIcon: icon.unwrap_or_default(),
         ..Default::default()
     };
-    let tip = wide("SETTColor");
-    let len = tip.len().min(data.szTip.len());
-    data.szTip[..len].copy_from_slice(&tip[..len]);
+    copy_truncated(&mut data.szTip, "SETTColor");
     let added = Shell_NotifyIconW(NIM_ADD, &data).as_bool();
     crate::logging::log(&format!("tray add={added} icon={has_icon}"));
+    TRAY_HWND.store(hwnd.0 as isize, Ordering::Release);
 
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -98,6 +127,7 @@ unsafe fn run_loop() {
         DispatchMessageW(&msg);
     }
 
+    TRAY_HWND.store(0, Ordering::Release);
     let _ = Shell_NotifyIconW(NIM_DELETE, &data);
     if let Some(icon) = icon {
         let _ = DestroyIcon(icon);
@@ -108,7 +138,7 @@ unsafe fn run_loop() {
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     message: u32,
-    _wparam: WPARAM,
+    wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
@@ -125,7 +155,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_COMMAND => {
-            match (_wparam.0 & 0xFFFF) as usize {
+            match wparam.0 & 0xFFFF {
                 ID_SHOW => {
                     crate::logging::log("tray menu show");
                     send(TrayAction::Show);
@@ -138,7 +168,7 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
-        _ => DefWindowProcW(hwnd, message, _wparam, lparam),
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
     }
 }
 
@@ -171,7 +201,7 @@ fn send(action: TrayAction) {
 }
 
 fn load_icon() -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
-    let bytes = include_bytes!("../assets/icon.ico");
+    let bytes = include_bytes!("../../assets/icon.ico");
     if bytes.len() < 22 {
         return None;
     }
@@ -221,12 +251,3 @@ fn load_icon() -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
     .ok()?;
     if icon.is_invalid() { None } else { Some(icon) }
 }
-
-fn wide(text: &str) -> Vec<u16> {
-    std::ffi::OsStr::new(text)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
-
-use std::os::windows::ffi::OsStrExt;

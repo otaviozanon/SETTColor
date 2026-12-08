@@ -1,4 +1,4 @@
-use super::{ColorBackend, amd, nvidia};
+use super::{ColorBackend, amd, generic, nvidia};
 use crate::config::GpuChoice;
 
 pub struct Detection {
@@ -10,7 +10,7 @@ pub fn detect(choice: GpuChoice) -> std::result::Result<Detection, String> {
     let mut log = String::new();
     let mut candidates: Vec<Box<dyn ColorBackend>> = Vec::new();
 
-    if choice != GpuChoice::Nvidia {
+    if matches!(choice, GpuChoice::Auto | GpuChoice::Amd) {
         match amd::AmdBackend::new() {
             Ok(backend) => {
                 log.push_str("ADL: ok\n");
@@ -19,7 +19,7 @@ pub fn detect(choice: GpuChoice) -> std::result::Result<Detection, String> {
             Err(e) => log.push_str(&format!("ADL: {e}\n")),
         }
     }
-    if choice != GpuChoice::Amd {
+    if matches!(choice, GpuChoice::Auto | GpuChoice::Nvidia) {
         match nvidia::NvidiaBackend::new() {
             Ok(backend) => {
                 log.push_str("NVAPI: ok\n");
@@ -32,6 +32,15 @@ pub fn detect(choice: GpuChoice) -> std::result::Result<Detection, String> {
     if choice == GpuChoice::Auto && candidates.len() == 2 {
         log.push_str("Ambos backends ativos; usando AMD (force `gpu` para trocar).\n");
         candidates.remove(1);
+    }
+    if candidates.is_empty() && matches!(choice, GpuChoice::Auto | GpuChoice::Generic) {
+        match generic::GenericBackend::new() {
+            Ok(backend) => {
+                log.push_str("Genérico (curva de gamma do Windows): ok\n");
+                candidates.push(Box::new(backend));
+            }
+            Err(e) => log.push_str(&format!("Genérico: {e}\n")),
+        }
     }
 
     let mut backend = candidates

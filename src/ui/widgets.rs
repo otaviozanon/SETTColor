@@ -1,4 +1,4 @@
-use crate::theme;
+use super::theme;
 use eframe::egui;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind};
 
@@ -8,6 +8,7 @@ pub enum Icon {
     List,
     Warning,
     Trash,
+    Moon,
 }
 
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> bool {
@@ -35,7 +36,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> bool {
             ui.painter().rect_stroke(
                 rect,
                 4.0,
-                Stroke::new(1.0_f32, theme::ACCENT),
+                Stroke::new(1.0_f32, theme::GOLD),
                 StrokeKind::Inside,
             );
         }
@@ -153,6 +154,21 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             painter.line_segment([point(1.5, 12.0), point(7.0, 2.0)], stroke);
             painter.line_segment([point(7.0, 6.0), point(7.0, 9.0)], stroke);
             painter.circle_filled(point(7.0, 10.7), 0.9 * scale, color);
+        }
+        Icon::Moon => {
+            // Crescent outline: arcs of two overlapping circles between their intersections.
+            let outer = (0..=10).map(|i| {
+                let angle = (47.6 + 236.7 * (i as f32 / 10.0)).to_radians();
+                point(7.0, 7.0) + egui::vec2(angle.cos(), angle.sin()) * (5.0 * scale)
+            });
+            let inner = (0..=10).map(|i| {
+                let angle = (254.7 - 177.5 * (i as f32 / 10.0)).to_radians();
+                point(9.4, 6.4) + egui::vec2(angle.cos(), angle.sin()) * (4.4 * scale)
+            });
+            painter.add(egui::Shape::closed_line(
+                outer.chain(inner).collect(),
+                stroke,
+            ));
         }
         Icon::Trash => {
             painter.line_segment([point(2.5, 4.0), point(11.5, 4.0)], stroke);
