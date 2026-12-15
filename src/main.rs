@@ -29,6 +29,10 @@ use worker::{AppState, Command, FocusDebounce, Worker};
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const NIGHT_TICK: Duration = Duration::from_secs(30);
 const NIGHT_FADE_TICK: Duration = Duration::from_secs(1);
+/// Safety net for a foreground event the hook never delivered.
+const FOREGROUND_POLL: Duration = Duration::from_secs(1);
+/// How often the colors are pushed again in case the driver reset them.
+const COLOR_RESYNC: Duration = Duration::from_secs(5);
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -205,9 +209,11 @@ fn run_worker(
     let mut save_at: Option<Instant> = None;
     let mut focus = FocusDebounce::default();
     let mut night_at = Some(Instant::now());
+    let mut poll_at = Some(Instant::now() + FOREGROUND_POLL);
+    let mut resync_at = Some(Instant::now() + COLOR_RESYNC);
     let mut night_kelvin = gamma::NEUTRAL_KELVIN;
     loop {
-        let deadline = [save_at, focus.deadline(), night_at]
+        let deadline = [save_at, focus.deadline(), night_at, poll_at, resync_at]
             .into_iter()
             .flatten()
             .min();
@@ -265,6 +271,19 @@ fn run_worker(
                 .night
                 .enabled
                 .then(|| now + if fading { NIGHT_FADE_TICK } else { NIGHT_TICK });
+        }
+        if poll_at.is_some_and(|at| at <= now) {
+            // The hook can miss a switch (game taking the display exclusively, protected
+            // processes); the real foreground window is the source of truth.
+            if let Some(fg) = events::current_foreground() {
+                focus.cancel();
+                changed |= worker.handle(Command::Foreground(fg));
+            }
+            poll_at = Some(now + FOREGROUND_POLL);
+        }
+        if resync_at.is_some_and(|at| at <= now) {
+            worker.resync();
+            resync_at = Some(now + COLOR_RESYNC);
         }
         if worker.take_dirty() {
             save_at.get_or_insert(now + SAVE_DEBOUNCE);

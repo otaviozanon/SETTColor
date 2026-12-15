@@ -251,8 +251,16 @@ impl Shell {
             // winit keeps a hidden top-level window on this thread, and one that never
             // answers stalls system-wide broadcasts.
             unsafe {
-                if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
+                // A leftover WM_QUIT from the destroyed egui window is not a user request.
+                // Treating it as one drops the tray and the worker without a trace.
+                let result = GetMessageW(&mut msg, None, 0, 0).0;
+                if result < 0 {
+                    logging::log("tray: GetMessageW falhou");
                     return TrayAction::Quit;
+                }
+                if result == 0 {
+                    logging::log("tray: WM_QUIT ignorado no modo bandeja");
+                    continue;
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);

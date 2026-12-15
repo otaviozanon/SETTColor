@@ -12,8 +12,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, VK_F1, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, GetWindowThreadProcessId, MSG,
-    PM_NOREMOVE, PeekMessageW, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_HOTKEY,
+    DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW,
+    GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW, TranslateMessage,
+    WINEVENT_OUTOFCONTEXT, WM_HOTKEY,
 };
 
 pub enum SystemEvent {
@@ -123,7 +124,7 @@ pub fn spawn(tx: Sender<SystemEvent>, hotkeys: Hotkeys<'_>) -> std::io::Result<(
             }
             let _ = tx.send(SystemEvent::HotkeyStatus(all_ok));
 
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 if msg.message == WM_HOTKEY {
                     match msg.wParam.0 as i32 {
                         ID_TOGGLE => {
@@ -143,6 +144,7 @@ pub fn spawn(tx: Sender<SystemEvent>, hotkeys: Hotkeys<'_>) -> std::io::Result<(
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            crate::logging::log("eventos: laço de mensagens terminou");
 
             for (id, ..) in &bindings {
                 let _ = UnregisterHotKey(None, *id);
@@ -176,19 +178,26 @@ fn start_compare(tx: Sender<SystemEvent>, key: u32) {
 unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
     _event: u32,
-    hwnd: HWND,
+    _hwnd: HWND,
     _object: i32,
     _child: i32,
     _thread: u32,
     _time: u32,
 ) {
-    if hwnd.0.is_null() {
-        return;
-    }
     let Some(tx) = SENDER.get() else {
         return;
     };
-    let _ = tx.send(SystemEvent::Focus(unsafe { foreground_from_window(hwnd) }));
+    // Not every window reported here actually ends up in the foreground (launchers,
+    // overlays, hidden windows); ask Windows instead of trusting the event payload.
+    if let Some(fg) = current_foreground() {
+        let _ = tx.send(SystemEvent::Focus(fg));
+    }
+}
+
+/// Foreground window and its process, or None while nothing owns the foreground.
+pub fn current_foreground() -> Option<Foreground> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.0.is_null()).then(|| unsafe { foreground_from_window(hwnd) })
 }
 
 #[allow(unsafe_op_in_unsafe_fn)]

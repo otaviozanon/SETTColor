@@ -103,6 +103,11 @@ pub struct Worker<B: ColorBackend, R: ResolutionOps, G: GammaOps> {
     pub warnings: Vec<String>,
     dirty: bool,
     applied: u64,
+    /// Set while re-pushing colors: bypasses the delta cache, which cannot see a reset
+    /// done behind our back by the driver.
+    force: bool,
+    /// The compare hotkey is showing the driver defaults; do not overwrite them.
+    comparing: bool,
     night_kelvin: u32,
     gamma_applied: BTreeMap<String, GammaCurve>,
 }
@@ -144,6 +149,8 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
             warnings: Vec::new(),
             dirty: false,
             applied: 0,
+            force: false,
+            comparing: false,
             night_kelvin: NEUTRAL_KELVIN,
             gamma_applied: BTreeMap::new(),
         })
@@ -230,8 +237,14 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
                 self.dirty = true;
             }
             Command::CycleProfile => self.cycle_profile(),
-            Command::Compare(true) => self.apply_defaults(),
-            Command::Compare(false) => self.reapply(),
+            Command::Compare(on) => {
+                self.comparing = on;
+                if on {
+                    self.apply_defaults();
+                } else {
+                    self.reapply();
+                }
+            }
             Command::Shutdown => {}
         }
         self.refresh_all_gamma();
@@ -318,6 +331,11 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
                 let was_boost = self.boost;
                 self.boost = true;
                 if self.active != Some(index) || !was_boost {
+                    crate::logging::log(&format!(
+                        "perfil na frente: {} ({})",
+                        self.config.profiles[index].name,
+                        fg.exe.as_deref().unwrap_or("?")
+                    ));
                     self.restore_resolutions();
                     self.active = Some(index);
                     self.active_device = fg.device.clone();
@@ -326,6 +344,10 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
             }
             None => {
                 if self.active.take().is_some() || !self.boost {
+                    crate::logging::log(&format!(
+                        "perfil na frente: nenhum ({})",
+                        fg.exe.as_deref().unwrap_or("?")
+                    ));
                     self.active_device = None;
                     self.restore_resolutions();
                     self.apply_desktop();
@@ -342,6 +364,11 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
         {
             self.change_resolution(&device, mode);
         }
+        self.apply_profile_colors(index);
+    }
+
+    fn apply_profile_colors(&mut self, index: usize) {
+        let profile = self.config.profiles[index].clone();
         let displays = self.displays.clone();
         for display in displays {
             if self.config.affect_primary_only && !display.primary {
@@ -382,11 +409,26 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
         }
     }
 
+    /// Re-pushes the colors that should be visible. Entering a game (or any display mode
+    /// switch) can make the driver drop the levels on its own, and the delta cache cannot
+    /// notice that; VibranceGUI compares with the driver on every event for the same reason.
+    pub fn resync(&mut self) {
+        if self.comparing {
+            return;
+        }
+        self.force = true;
+        match self.active {
+            Some(index) if self.boost => self.apply_profile_colors(index),
+            _ => self.apply_desktop(),
+        }
+        self.force = false;
+    }
+
     fn apply_values(&mut self, device: &str, desired: ColorValues) {
         let current = self.current.get(device).cloned().unwrap_or_default();
         let mut delta = ColorValues::new();
         for (attr, value) in &desired {
-            if current.get(attr) != Some(value) {
+            if self.force || current.get(attr) != Some(value) {
                 delta.insert(*attr, *value);
             }
         }
@@ -412,6 +454,9 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
                 .entry(device.to_string())
                 .or_default()
                 .extend(gamma);
+            if self.force {
+                self.gamma_applied.remove(device);
+            }
             self.refresh_gamma(device);
         }
     }
@@ -593,6 +638,11 @@ impl FocusDebounce {
 
     pub fn deadline(&self) -> Option<Instant> {
         self.pending.as_ref().map(|(_, at)| *at)
+    }
+
+    /// Drops a pending change when something more recent already knows the answer.
+    pub fn cancel(&mut self) {
+        self.pending = None;
     }
 
     pub fn due(&mut self, now: Instant) -> Option<Foreground> {
@@ -1069,6 +1119,52 @@ mod tests {
         let fired = debounce.due(later + delay).unwrap();
         assert_eq!(fired.exe.as_deref(), Some("cs2"));
         assert!(debounce.deadline().is_none());
+    }
+
+    #[test]
+    fn resync_repushes_values_the_driver_reset() {
+        let mut w = test_worker();
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        // Driver drops the level on its own; our cache still says 160.
+        w.backend
+            .values
+            .insert(D1.into(), ColorValues::from([(Attr::Saturation, 100)]));
+        w.resync();
+        assert_eq!(w.backend.values[D1][&Attr::Saturation], 160);
+    }
+
+    #[test]
+    fn resync_leaves_the_compare_preview_alone() {
+        let mut w = test_worker();
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        w.handle(Command::Compare(true));
+        w.resync();
+        assert_eq!(w.state().displays[0].current[&Attr::Saturation], 100);
+    }
+
+    #[test]
+    fn resync_does_not_touch_the_resolution() {
+        let mut w = test_worker_with_resolution();
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        let applied = w.res.applied.len();
+        w.res
+            .modes
+            .insert(D1.into(), DisplayMode { width: 800, height: 600, refresh: 60 });
+        w.resync();
+        assert_eq!(w.res.applied.len(), applied);
+    }
+
+    #[test]
+    fn focus_debounce_cancel_drops_the_pending_change() {
+        let mut debounce = FocusDebounce::default();
+        let now = Instant::now();
+        debounce.push(
+            fg(r"C:\discord.exe", "discord"),
+            now,
+            Duration::from_millis(300),
+        );
+        debounce.cancel();
+        assert!(debounce.due(now + Duration::from_secs(1)).is_none());
     }
 
     #[test]
