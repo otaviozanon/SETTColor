@@ -10,11 +10,12 @@ use crate::logging;
 use crate::ui::i18n;
 use crate::win::tray;
 use eframe::egui;
+use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const API: &str = "https://api.github.com/repos/otaviozanon/SETTColor/releases/latest";
 const ASSET: &str = "SETTColor.exe";
@@ -273,13 +274,14 @@ fn install(update: &Update) -> Result<(), String> {
         return Err("downloaded update is missing; check again".to_string());
     }
     if old.exists() {
-        std::fs::remove_file(&old).map_err(|e| format!("cannot remove the old exe: {e}"))?;
+        patiently(|| std::fs::remove_file(&old))
+            .map_err(|e| format!("cannot remove the old exe: {e}"))?;
     }
-    let result = std::fs::rename(&exe, &old)
+    let result = patiently(|| std::fs::rename(&exe, &old))
         .map_err(|e| format!("cannot move the running exe: {e}"))
         .and_then(|()| {
-            std::fs::rename(&staged, &exe).map_err(|e| {
-                let _ = std::fs::rename(&old, &exe);
+            patiently(|| std::fs::rename(&staged, &exe)).map_err(|e| {
+                let _ = patiently(|| std::fs::rename(&old, &exe));
                 format!("cannot put the new exe in place: {e}")
             })
         });
@@ -287,6 +289,19 @@ fn install(update: &Update) -> Result<(), String> {
         let _ = std::fs::remove_file(&staged);
     }
     result
+}
+
+/// A scanner or the departing process can hold a file for a few ms mid-swap.
+fn patiently<T>(mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let started = Instant::now();
+    loop {
+        match step() {
+            Err(_) if started.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Removes the files a previous self-update left behind.

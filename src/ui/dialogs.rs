@@ -66,6 +66,8 @@ impl App<'_> {
                         }
                         SettingsTab::Data => self.data_tab(ui),
                     });
+                ui.separator();
+                self.update_row(ui);
                 if self.restart_needed {
                     ui.horizontal(|ui| {
                         ui.label(
@@ -179,8 +181,6 @@ impl App<'_> {
         if gpu != self.state.config.gpu {
             self.set_gpu(gpu);
         }
-        ui.separator();
-        self.update_row(ui);
     }
 
     fn update_row(&mut self, ui: &mut egui::Ui) {
