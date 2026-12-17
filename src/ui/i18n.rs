@@ -93,6 +93,15 @@ pub struct Strings {
     pub pause_in_games: &'static str,
     pub night_now: &'static str,
     pub night_limit_hint: &'static str,
+    pub check_update: &'static str,
+    pub checking_update: &'static str,
+    pub installing_update: &'static str,
+    pub update_to: &'static str,
+    pub up_to_date: &'static str,
+    pub update_available: &'static str,
+    pub update_notify_hint: &'static str,
+    pub update_failed: &'static str,
+    pub update_check_failed: &'static str,
 }
 
 static PT: Strings = Strings {
@@ -188,6 +197,15 @@ static PT: Strings = Strings {
     pause_in_games: "Pausar com perfil de jogo ativo",
     night_now: "Agora",
     night_limit_hint: "Abaixo de ~3400 K o Windows pode limitar o efeito.",
+    check_update: "Verificar atualização",
+    checking_update: "Verificando…",
+    installing_update: "Baixando atualização…",
+    update_to: "Atualizar para",
+    up_to_date: "Você está na versão mais recente.",
+    update_available: "Nova versão disponível",
+    update_notify_hint: "Abra Configurações para atualizar.",
+    update_failed: "Falha ao atualizar",
+    update_check_failed: "Falha ao verificar atualização",
 };
 
 static EN: Strings = Strings {
@@ -283,6 +301,15 @@ static EN: Strings = Strings {
     pause_in_games: "Pause while a game profile is active",
     night_now: "Now",
     night_limit_hint: "Below ~3400 K Windows may limit the effect.",
+    check_update: "Check for updates",
+    checking_update: "Checking…",
+    installing_update: "Downloading update…",
+    update_to: "Update to",
+    up_to_date: "You are up to date.",
+    update_available: "New version available",
+    update_notify_hint: "Open Settings to update.",
+    update_failed: "Update failed",
+    update_check_failed: "Update check failed",
 };
 
 pub fn resolve(language: Language) -> &'static Strings {

@@ -1,7 +1,7 @@
 pub mod branding;
 mod dialogs;
 mod editor;
-mod i18n;
+pub(crate) mod i18n;
 mod shell;
 mod sidebar;
 mod theme;
@@ -412,6 +412,17 @@ impl eframe::App for App<'_> {
             } else {
                 self.raise_window();
             }
+        }
+
+        if crate::update::take_installed() {
+            self.restart_app(ctx);
+            return;
+        }
+        if matches!(
+            crate::update::status(),
+            crate::update::Status::Checking | crate::update::Status::Installing
+        ) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
 
         self.sidebar(ctx);

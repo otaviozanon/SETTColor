@@ -179,6 +179,61 @@ impl App<'_> {
         if gpu != self.state.config.gpu {
             self.set_gpu(gpu);
         }
+        ui.separator();
+        self.update_row(ui);
+    }
+
+    fn update_row(&mut self, ui: &mut egui::Ui) {
+        use crate::update::{self, Status};
+        let strings = self.strings;
+        let status = update::status();
+        let busy = matches!(status, Status::Checking | Status::Installing);
+        let label = match &status {
+            Status::Checking => strings.checking_update.to_string(),
+            Status::Installing => strings.installing_update.to_string(),
+            Status::Available(version) => format!("{} v{version}", strings.update_to),
+            _ => strings.check_update.to_string(),
+        };
+        ui.horizontal(|ui| {
+            let clicked = ui.add_enabled(!busy, egui::Button::new(label)).clicked();
+            if clicked {
+                let ctx = Some(ui.ctx().clone());
+                let language = self.state.config.language;
+                if matches!(status, Status::Available(_)) {
+                    update::install_async(language, ctx);
+                } else {
+                    update::check_async(true, language, ctx);
+                }
+            }
+            match &status {
+                Status::UpToDate => {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} (v{})",
+                            strings.up_to_date,
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .small()
+                        .color(theme::MUTED),
+                    );
+                }
+                Status::Available(version) => {
+                    ui.label(
+                        RichText::new(format!("{} v{version}", strings.update_available))
+                            .small()
+                            .color(theme::GOLD),
+                    );
+                }
+                Status::Failed(error) => {
+                    ui.label(
+                        RichText::new(format!("{}: {error}", strings.update_failed))
+                            .small()
+                            .color(theme::GOLD),
+                    );
+                }
+                _ => {}
+            }
+        });
     }
 
     fn data_tab(&mut self, ui: &mut egui::Ui) {

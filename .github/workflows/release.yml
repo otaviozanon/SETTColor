@@ -61,7 +61,14 @@ jobs:
         if: steps.version.outputs.skip == 'false'
         shell: pwsh
         run: |
-          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = ".*"$', "version = `"${{ steps.version.outputs.version }}`"" | Set-Content Cargo.toml -NoNewline
+          $version = "${{ steps.version.outputs.version }}"
+          $path = "Cargo.toml"
+          $text = [IO.File]::ReadAllText($path)
+          $next = [regex]::Replace($text, '(?m)^version = "[^"]*"', "version = `"$version`"")
+          [IO.File]::WriteAllText($path, $next)
+          $line = (Select-String -Path $path -Pattern '^version =').Line.Trim()
+          if ($line -ne "version = `"$version`"") { throw "Version not set: $line" }
+          Write-Output "Set $line"
 
       - name: Build
         if: steps.version.outputs.skip == 'false'
