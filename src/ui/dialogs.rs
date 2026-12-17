@@ -207,28 +207,37 @@ impl App<'_> {
             }
             match &status {
                 Status::UpToDate => {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} (v{})",
-                            strings.up_to_date,
-                            env!("CARGO_PKG_VERSION")
-                        ))
-                        .small()
-                        .color(theme::MUTED),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "{} (v{})",
+                                strings.up_to_date,
+                                env!("CARGO_PKG_VERSION")
+                            ))
+                            .small()
+                            .color(theme::MUTED),
+                        )
+                        .selectable(false),
                     );
                 }
                 Status::Available(version) => {
-                    ui.label(
-                        RichText::new(format!("{} v{version}", strings.update_available))
-                            .small()
-                            .color(theme::GOLD),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{} v{version}", strings.update_available))
+                                .small()
+                                .color(theme::GOLD),
+                        )
+                        .selectable(false),
                     );
                 }
                 Status::Failed(error) => {
-                    ui.label(
-                        RichText::new(format!("{}: {error}", strings.update_failed))
-                            .small()
-                            .color(theme::GOLD),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{}: {error}", strings.update_failed))
+                                .small()
+                                .color(theme::GOLD),
+                        )
+                        .selectable(false),
                     );
                 }
                 _ => {}
