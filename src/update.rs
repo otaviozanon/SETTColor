@@ -1,8 +1,9 @@
 // Update check and self-update against the GitHub releases page.
 //
 // `curl.exe` (ships with Windows 10 1803+) does the HTTPS, so the app carries no network
-// stack. The release asset is not signed: the swap only happens when the user clicks the
-// update button.
+// stack. The release asset is not signed: the only integrity here is GitHub over TLS, the
+// asset size from the release API and the executable header. The next release is fetched
+// in the background and only swapped in when the user clicks Update.
 
 use crate::config::Language;
 use crate::logging;
@@ -10,9 +11,10 @@ use crate::ui::i18n;
 use crate::win::tray;
 use eframe::egui;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 const API: &str = "https://api.github.com/repos/otaviozanon/SETTColor/releases/latest";
 const ASSET: &str = "SETTColor.exe";
@@ -20,6 +22,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Guard against an HTML error page or a truncated download being swapped in.
 const MIN_EXE: u64 = 300 * 1024;
 const MAX_EXE: u64 = 30 * 1024 * 1024;
+const FIRST_CHECK: Duration = Duration::from_secs(3);
+const EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Update {
@@ -48,7 +52,21 @@ enum State {
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Idle);
+static NOTIFIED: Mutex<Option<String>> = Mutex::new(None);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Checks once shortly after startup and then once an hour while the app runs.
+pub fn start(language: Language) {
+    let _ = std::thread::Builder::new()
+        .name("settcolor-update-check".into())
+        .spawn(move || {
+            std::thread::sleep(FIRST_CHECK);
+            loop {
+                check_async(false, language, None);
+                std::thread::sleep(EVERY);
+            }
+        });
+}
 
 pub fn status() -> Status {
     match &*lock() {
@@ -66,8 +84,8 @@ pub fn take_installed() -> bool {
     INSTALLED.swap(false, Ordering::AcqRel)
 }
 
-/// Checks the releases page in the background. The startup check only notifies when there is
-/// an update; the manual button also reports "up to date" and failures in the settings window.
+/// Looks in the background and fetches the newer release next to the exe. The startup check
+/// only notifies when an update is ready; the manual button also reports errors.
 pub fn check_async(manual: bool, language: Language, repaint: Option<egui::Context>) {
     {
         let mut state = lock();
@@ -79,20 +97,36 @@ pub fn check_async(manual: bool, language: Language, repaint: Option<egui::Conte
     let _ = std::thread::Builder::new()
         .name("settcolor-update".into())
         .spawn(move || {
-            let result = fetch();
+            let result = look();
             let strings = i18n::resolve(i18n::resolve_language(language));
             let next = match result {
                 Ok(Some(update)) => {
-                    tray::notify(
-                        "SETTColor",
-                        &format!(
-                            "{} {}. {}",
-                            strings.update_available, update.version, strings.update_notify_hint
-                        ),
-                    );
+                    let freshly_ready = {
+                        let mut notified = NOTIFIED.lock().unwrap_or_else(|e| e.into_inner());
+                        if notified.as_deref() != Some(update.version.as_str()) {
+                            *notified = Some(update.version.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if freshly_ready {
+                        tray::notify(
+                            "SETTColor",
+                            &format!(
+                                "{} {}. {}",
+                                strings.update_available, update.version, strings.update_notify_hint
+                            ),
+                        );
+                    }
                     State::Available(update)
                 }
-                Ok(None) => State::UpToDate,
+                Ok(None) => {
+                    if let Ok(path) = pending_path() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    State::UpToDate
+                }
                 Err(error) => {
                     logging::log(&format!("update check: {error}"));
                     if manual {
@@ -111,8 +145,8 @@ pub fn check_async(manual: bool, language: Language, repaint: Option<egui::Conte
         });
 }
 
-/// Downloads the available release next to the running exe and swaps it in place.
-/// The caller restarts the app once [`take_installed`] reports success.
+/// Swaps the already downloaded release next to the running exe. The caller restarts the app
+/// once [`take_installed`] reports success.
 pub fn install_async(language: Language, repaint: Option<egui::Context>) {
     let update = match &*lock() {
         State::Available(update) => update.clone(),
@@ -143,7 +177,8 @@ pub fn install_async(language: Language, repaint: Option<egui::Context>) {
         });
 }
 
-fn fetch() -> Result<Option<Update>, String> {
+/// Looks at the newest release, fetching its executable if it is newer and not cached yet.
+fn look() -> Result<Option<Update>, String> {
     let json = curl(&[
         "-fsSL",
         "--max-time",
@@ -152,7 +187,25 @@ fn fetch() -> Result<Option<Update>, String> {
         "Accept: application/vnd.github+json",
         API,
     ])?;
-    parse_release(&json, env!("CARGO_PKG_VERSION"))
+    let Some(update) = parse_release(&json, env!("CARGO_PKG_VERSION"))? else {
+        return Ok(None);
+    };
+    let staged = pending_path()?;
+    if is_exe(&staged, update.size) {
+        return Ok(Some(update));
+    }
+    let _ = std::fs::remove_file(&staged);
+    let result = download(&update.url, &staged).and_then(|()| {
+        if is_exe(&staged, update.size) {
+            Ok(())
+        } else {
+            Err("downloaded file is not the release executable".to_string())
+        }
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result.map(|()| Some(update))
 }
 
 #[derive(serde::Deserialize)]
@@ -204,26 +257,26 @@ fn newer(candidate: &str, current: &str) -> bool {
     )
 }
 
+fn pending_path() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("exe has no directory")?;
+    Ok(dir.join("SETTColor.new.exe"))
+}
+
 fn install(update: &Update) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("exe has no directory")?;
     let staged = dir.join("SETTColor.new.exe");
     let old = dir.join("SETTColor.old.exe");
-    let _ = std::fs::remove_file(&staged);
+    if !is_exe(&staged, update.size) {
+        let _ = std::fs::remove_file(&staged);
+        return Err("downloaded update is missing; check again".to_string());
+    }
     if old.exists() {
         std::fs::remove_file(&old).map_err(|e| format!("cannot remove the old exe: {e}"))?;
     }
-    let result = download(&update.url, &staged)
-        .and_then(|()| {
-            if is_exe(&staged, update.size) {
-                Ok(())
-            } else {
-                Err("downloaded file is not the release executable".to_string())
-            }
-        })
-        .and_then(|()| {
-            std::fs::rename(&exe, &old).map_err(|e| format!("cannot move the running exe: {e}"))
-        })
+    let result = std::fs::rename(&exe, &old)
+        .map_err(|e| format!("cannot move the running exe: {e}"))
         .and_then(|()| {
             std::fs::rename(&staged, &exe).map_err(|e| {
                 let _ = std::fs::rename(&old, &exe);
@@ -284,7 +337,7 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 mod tests {
     use super::*;
 
-    const RELEASE: &str = r#"{"tag_name":"v1.0.4","assets":[{"name":"SETTColor.exe","size":2186752,"browser_download_url":"https://example.invalid/SETTColor.exe"}]}"#;
+    const RELEASE: &str = r#"{"tag_name":"v1.0.5","assets":[{"name":"SETTColor.exe","size":2186752,"browser_download_url":"https://example.invalid/SETTColor.exe"}]}"#;
 
     #[test]
     fn version_order_is_numeric_and_strict() {
@@ -299,18 +352,18 @@ mod tests {
 
     #[test]
     fn the_release_exe_is_offered_only_when_newer_and_plausible() {
-        let update = parse_release(RELEASE, "1.0.3").unwrap().expect("newer release");
+        let update = parse_release(RELEASE, "1.0.4").unwrap().expect("newer release");
         assert_eq!(
             update,
             Update {
-                version: "1.0.4".into(),
+                version: "1.0.5".into(),
                 url: "https://example.invalid/SETTColor.exe".into(),
                 size: 2186752,
             }
         );
-        assert!(parse_release(RELEASE, "1.0.4").unwrap().is_none());
-        assert!(parse_release(&RELEASE.replace("SETTColor.exe", "other.exe"), "1.0.3").is_err());
-        assert!(parse_release(&RELEASE.replace("2186752", "10"), "1.0.3").is_err());
-        assert!(parse_release("[]", "1.0.3").is_err());
+        assert!(parse_release(RELEASE, "1.0.5").unwrap().is_none());
+        assert!(parse_release(&RELEASE.replace("SETTColor.exe", "other.exe"), "1.0.4").is_err());
+        assert!(parse_release(&RELEASE.replace("2186752", "10"), "1.0.4").is_err());
+        assert!(parse_release("[]", "1.0.4").is_err());
     }
 }

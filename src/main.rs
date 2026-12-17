@@ -148,12 +148,8 @@ fn main() -> eframe::Result<()> {
     });
 
     let (mut shell, link) = Shell::new(config.clone(), init_error, diagnostics, gpu_label);
-    let update_language = config.language;
-    // Passive update check after startup; the tray icon exists by then.
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(3));
-        update::check_async(false, update_language, None);
-    });
+    // Checks at startup and then once an hour; the tray icon exists by then.
+    update::start(config.language);
     let config_path = config::config_path();
     let core = backend.and_then(|backend| {
         let worker = std::thread::Builder::new()

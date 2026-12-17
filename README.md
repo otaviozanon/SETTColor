@@ -35,6 +35,7 @@ Every GPU also gets the gamma controls under **Advanced**: shadows, midtones, hi
 - **Import/export** profiles as JSON.
 - **Tray app**: optional start with Windows, close-to-tray, and a notice when the profile changes.
 - **Bilingual UI**: follows the Windows language (PT-BR / EN).
+- **Updates**: checks GitHub once an hour, downloads the next release in the background and installs it from Settings.
 
 ## Shortcuts
 
