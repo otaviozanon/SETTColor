@@ -66,6 +66,7 @@ pub struct App<'a> {
     show_settings: bool,
     settings_tab: SettingsTab,
     show_night: bool,
+    show_icons: bool,
     autostart_enabled: bool,
     show_processes: bool,
     process_list: Vec<ProcessEntry>,
@@ -108,6 +109,7 @@ impl<'a> App<'a> {
             show_settings: false,
             settings_tab: SettingsTab::General,
             show_night: false,
+            show_icons: false,
             autostart_enabled: false,
             show_processes: false,
             process_list: Vec::new(),
@@ -429,6 +431,7 @@ impl eframe::App for App<'_> {
         self.detail(ctx);
         self.settings_window(ctx);
         self.night_window(ctx);
+        self.icons_window(ctx);
         self.process_window(ctx);
         self.confirm_window(ctx);
         self.log_window(ctx);

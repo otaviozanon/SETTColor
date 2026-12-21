@@ -1,4 +1,4 @@
-use crate::model::{ColorValues, DisplayMode};
+use crate::model::{ColorValues, DisplayMode, IconPosition};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -90,11 +90,14 @@ pub struct Config {
     pub autostart: bool,
     pub affect_primary_only: bool,
     pub never_change_resolution: bool,
+    pub icon_layouts_enabled: bool,
     pub focus_delay_ms: u32,
     pub notifications: bool,
     pub night: NightMode,
     pub desktop: DesktopProfile,
     pub profiles: Vec<Profile>,
+    pub icon_layouts: BTreeMap<String, Vec<IconPosition>>,
+    pub default_icon_resolution: Option<String>,
 }
 
 fn default_cycle_hotkey() -> String {
@@ -117,11 +120,14 @@ impl Default for Config {
             autostart: false,
             affect_primary_only: false,
             never_change_resolution: false,
+            icon_layouts_enabled: true,
             focus_delay_ms: 300,
             notifications: true,
             night: NightMode::default(),
             desktop: DesktopProfile::default(),
             profiles: Vec::new(),
+            icon_layouts: BTreeMap::new(),
+            default_icon_resolution: None,
         }
     }
 }
@@ -254,6 +260,14 @@ mod tests {
         c.desktop
             .colors
             .insert(r"\\.\DISPLAY1".into(), [(Attr::Saturation, 120)].into());
+        c.icon_layouts.insert(
+            "1920x1080".into(),
+            vec![IconPosition {
+                name: "This PC".into(),
+                x: 12,
+                y: 34,
+            }],
+        );
         c.profiles.push(Profile {
             name: "CS2".into(),
             path: r"C:\games\cs2.exe".into(),
@@ -280,6 +294,8 @@ mod tests {
             loaded.config.profiles[0].colors[&r"\\.\DISPLAY1".to_string()][&Attr::Saturation],
             180
         );
+        assert_eq!(loaded.config.icon_layouts["1920x1080"][0].name, "This PC");
+        assert_eq!(loaded.config.icon_layouts["1920x1080"][0].x, 12);
     }
 
     #[test]

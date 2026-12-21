@@ -3,6 +3,7 @@ use super::{App, HotkeySlot, Selection, SettingsTab, i18n, theme};
 use crate::config::{GpuChoice, Language};
 use crate::logging;
 use crate::win::autostart;
+use crate::win::resolution::Win32Resolution;
 use crate::worker::Command;
 use eframe::egui;
 use egui::{Color32, RichText};
@@ -15,6 +16,120 @@ impl App<'_> {
 
     pub(super) fn open_night(&mut self) {
         self.show_night = true;
+    }
+
+    pub(super) fn open_icons(&mut self) {
+        self.show_icons = true;
+    }
+
+    pub(super) fn icons_window(&mut self, ctx: &egui::Context) {
+        if !self.show_icons {
+            return;
+        }
+        let strings = self.strings;
+        let mut open = true;
+        egui::Window::new(strings.icons_title)
+            .open(&mut open)
+            .resizable(false)
+            .default_width(380.0)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .fixed_pos(ctx.screen_rect().center())
+            .show(ctx, |ui| self.icons_tab(ui));
+        self.show_icons = open;
+    }
+
+    fn icons_tab(&mut self, ui: &mut egui::Ui) {
+        let strings = self.strings;
+        ui.set_max_width(360.0);
+        let mut enabled = self.state.config.icon_layouts_enabled;
+        if ui.checkbox(&mut enabled, strings.icons_enable).changed() {
+            self.state.config.icon_layouts_enabled = enabled;
+            self.send(Command::SetIconLayouts(enabled));
+        }
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(strings.icons_hint)
+                .small()
+                .color(theme::MUTED),
+        );
+        ui.separator();
+        let current = self
+            .state
+            .displays
+            .iter()
+            .find(|d| d.display.primary)
+            .or_else(|| self.state.displays.first())
+            .and_then(|d| Win32Resolution::current_mode(&d.display.device).ok());
+        if let Some(mode) = current {
+            ui.label(format!(
+                "{}: {}x{} @ {} Hz",
+                strings.icons_current, mode.width, mode.height, mode.refresh
+            ));
+        }
+        if ui.button(strings.icons_save_current).clicked() {
+            self.send(Command::SaveIconLayout);
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new(strings.icons_saved).strong());
+        ui.label(
+            RichText::new(strings.icons_default_hint)
+                .small()
+                .color(theme::MUTED),
+        );
+        let layouts: Vec<(String, usize)> = self
+            .state
+            .config
+            .icon_layouts
+            .iter()
+            .map(|(key, values)| (key.clone(), values.len()))
+            .collect();
+        if layouts.is_empty() {
+            ui.label(
+                RichText::new(strings.icons_none)
+                    .small()
+                    .color(theme::MUTED),
+            );
+            return;
+        }
+        let default_key = self.state.config.default_icon_resolution.clone();
+        let mut remove = None;
+        let mut default_change = None;
+        for (key, count) in layouts {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&key).monospace());
+                ui.label(
+                    RichText::new(format!("— {count} {}", strings.icons_count))
+                        .small()
+                        .color(theme::MUTED),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::icon_only_button(
+                        ui,
+                        Icon::Trash,
+                        strings.remove,
+                        theme::DANGER,
+                        theme::DANGER_HOVER,
+                    ) {
+                        remove = Some(key.clone());
+                    }
+                    ui.add_space(4.0);
+                    let mut is_default = default_key.as_deref() == Some(key.as_str());
+                    if ui.checkbox(&mut is_default, strings.icons_default).changed() {
+                        default_change = Some(if is_default {
+                            Some(key.clone())
+                        } else {
+                            None
+                        });
+                    }
+                });
+            });
+        }
+        if let Some(key) = remove {
+            self.send(Command::RemoveIconLayout(key));
+        }
+        if let Some(key) = default_change {
+            self.send(Command::SetDefaultIconResolution(key));
+        }
     }
 
     pub(super) fn night_window(&mut self, ctx: &egui::Context) {
@@ -73,19 +188,19 @@ impl App<'_> {
                         ui.label(
                             RichText::new(strings.restart_to_apply)
                                 .small()
-                                .color(theme::GOLD),
+                                .color(theme::CAUTION),
                         );
                         let restart = egui::Button::new(
                             RichText::new(strings.restart_now).color(Color32::BLACK),
                         )
-                        .fill(theme::GOLD);
+                        .fill(theme::ACCENT);
                         if ui.add(restart).clicked() {
                             self.restart_app(ctx);
                         }
                     });
                 }
                 if let Some(warning) = &self.local_warning {
-                    ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
+                    ui.label(RichText::new(format!("(!) {warning}")).color(theme::CAUTION));
                 }
             });
         self.show_settings = open;
@@ -225,7 +340,7 @@ impl App<'_> {
                         egui::Label::new(
                             RichText::new(format!("{} v{version}", strings.update_available))
                                 .small()
-                                .color(theme::GOLD),
+                                .color(theme::ACCENT),
                         )
                         .selectable(false),
                     );
@@ -235,7 +350,7 @@ impl App<'_> {
                         egui::Label::new(
                             RichText::new(format!("{}: {error}", strings.update_failed))
                                 .small()
-                                .color(theme::GOLD),
+                                .color(theme::DANGER),
                         )
                         .selectable(false),
                     );
@@ -434,7 +549,7 @@ impl App<'_> {
                                         ui.label(RichText::new(&process.name).strong());
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(title).small().color(theme::GOLD),
+                                                RichText::new(title).small().color(theme::MUTED),
                                             )
                                             .extend(),
                                         );
@@ -445,7 +560,7 @@ impl App<'_> {
                                 }
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&process.path).small().color(Color32::GRAY),
+                                        RichText::new(&process.path).small().color(theme::MUTED),
                                     )
                                     .extend(),
                                 );

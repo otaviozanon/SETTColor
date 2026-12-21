@@ -1,4 +1,5 @@
 pub mod autostart;
+pub mod desktop_icons;
 pub mod events;
 pub mod gamma;
 pub mod icons;

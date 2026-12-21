@@ -29,6 +29,7 @@ Every GPU also gets the gamma controls under **Advanced**: shadows, midtones, hi
 - **Per-game profiles** with independent values for each monitor.
 - **User presets**: Default, Competitive, Vivid, Cinema.
 - **Resolution switching** per profile, restored when you exit the game.
+- **Desktop icon layouts per resolution**: like DesktopOK, positions are saved for each resolution and restored when it comes back.
 - **Night mode** with a schedule and bedtime step, f.lux style.
 - **Pause in games** option for night mode.
 - **Compare**: hold a key to preview the original colors.

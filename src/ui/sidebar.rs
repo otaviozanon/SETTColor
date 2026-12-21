@@ -32,6 +32,9 @@ impl App<'_> {
                             if widgets::icon_button(ui, Icon::Moon, strings.night_mode) {
                                 self.open_night();
                             }
+                            if widgets::icon_button(ui, Icon::Monitor, strings.icons) {
+                                self.open_icons();
+                            }
                             if widgets::icon_button(ui, Icon::List, strings.processes) {
                                 self.refresh_processes();
                                 self.show_processes = true;
@@ -48,11 +51,6 @@ impl App<'_> {
                 ui.label(RichText::new(&self.gpu_label).small().color(theme::MUTED));
                 ui.add_space(2.0);
                 ui.separator();
-                ui.label(
-                    RichText::new(strings.general.to_uppercase())
-                        .small()
-                        .color(Color32::GRAY),
-                );
                 if ui
                     .selectable_label(
                         self.selection == Selection::Desktop,
@@ -68,7 +66,7 @@ impl App<'_> {
                     ui.label(
                         RichText::new(strings.profiles.to_uppercase())
                             .small()
-                            .color(Color32::GRAY),
+                            .color(theme::MUTED),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
@@ -78,7 +76,7 @@ impl App<'_> {
                             Icon::Plus,
                             strings.add_app,
                             theme::MUTED,
-                            theme::GOLD,
+                            theme::ACCENT,
                         ) {
                             self.pick_file();
                         }
@@ -89,7 +87,7 @@ impl App<'_> {
                 ui.painter().vline(
                     rect.right() + 2.5,
                     ui.clip_rect().y_range(),
-                    egui::Stroke::new(1.0_f32, Color32::BLACK),
+                    egui::Stroke::new(1.0_f32, theme::BORDER),
                 );
             });
     }
@@ -115,14 +113,14 @@ impl App<'_> {
                 egui::vec2(14.0, 14.0),
             ),
             Icon::Warning,
-            theme::GOLD,
+            theme::CAUTION,
         );
         ui.painter().text(
             egui::pos2(rect.min.x + 22.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             format!("{} ({})", self.strings.warnings, count),
             egui::FontId::proportional(11.0),
-            theme::GOLD,
+            theme::CAUTION,
         );
     }
 
@@ -139,9 +137,9 @@ impl App<'_> {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(2.0);
                 let (boost_text, fill) = if self.state.boost {
-                    (strings.boost_on, Color32::from_rgb(22, 101, 52))
+                    (strings.boost_on, theme::SUCCESS)
                 } else {
-                    (strings.boost_off, Color32::from_rgb(87, 35, 35))
+                    (strings.boost_off, theme::DANGER)
                 };
                 let response = ui.add_sized(
                     [44.0, 20.0],
@@ -170,7 +168,7 @@ impl App<'_> {
                     ui.label(
                         RichText::new(strings.no_profiles)
                             .small()
-                            .color(Color32::GRAY),
+                            .color(theme::MUTED),
                     );
                     return;
                 }
@@ -196,7 +194,7 @@ impl App<'_> {
                                     ui.painter(),
                                     rect.shrink(1.0),
                                     Icon::Warning,
-                                    theme::GOLD,
+                                    theme::CAUTION,
                                 );
                             } else {
                                 ui.label("•");

@@ -9,6 +9,7 @@ pub enum Icon {
     Warning,
     Trash,
     Moon,
+    Monitor,
 }
 
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> bool {
@@ -36,7 +37,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> bool {
             ui.painter().rect_stroke(
                 rect,
                 4.0,
-                Stroke::new(1.0_f32, theme::GOLD),
+                Stroke::new(1.0_f32, theme::ACCENT),
                 StrokeKind::Inside,
             );
         }
@@ -103,15 +104,15 @@ pub fn icon_only_button_boxed(
     let clicked = response.clicked();
     if ui.is_rect_visible(rect) {
         let background = if response.hovered() {
-            Color32::from_rgb(43, 47, 57)
+            theme::CONTROL_HOVER
         } else {
-            Color32::from_rgb(34, 37, 45)
+            theme::CONTROL
         };
         ui.painter().rect_filled(rect, 4.0, background);
         ui.painter().rect_stroke(
             rect,
             4.0,
-            Stroke::new(1.0_f32, Color32::from_rgb(58, 64, 77)),
+            Stroke::new(1.0_f32, theme::BORDER),
             StrokeKind::Inside,
         );
         let color = if response.hovered() { hover } else { normal };
@@ -169,6 +170,16 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 outer.chain(inner).collect(),
                 stroke,
             ));
+        }
+        Icon::Monitor => {
+            painter.rect_stroke(
+                Rect::from_min_max(point(1.5, 2.5), point(12.5, 10.0)),
+                1.0 * scale,
+                stroke,
+                StrokeKind::Inside,
+            );
+            painter.line_segment([point(7.0, 10.0), point(7.0, 12.5)], stroke);
+            painter.line_segment([point(4.0, 12.5), point(10.0, 12.5)], stroke);
         }
         Icon::Trash => {
             painter.line_segment([point(2.5, 4.0), point(11.5, 4.0)], stroke);

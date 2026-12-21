@@ -1,7 +1,7 @@
 use crate::backend::ColorBackend;
 use crate::config::{Config, NightMode, Profile};
 use crate::gamma::{GammaCurve, NEUTRAL_KELVIN};
-use crate::model::{ALL_ATTRS, Attr, ColorValues, Display, DisplayMode, GAMMA_ATTRS};
+use crate::model::{ALL_ATTRS, Attr, ColorValues, Display, DisplayMode, GAMMA_ATTRS, IconPosition};
 use crate::profile::{Foreground, match_profile};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -16,6 +16,11 @@ pub trait GammaOps: Send {
     fn capture(&mut self, device: &str) -> bool;
     fn apply(&mut self, device: &str, curve: &GammaCurve) -> std::result::Result<(), String>;
     fn restore_all(&mut self);
+}
+
+pub trait DesktopIconOps: Send {
+    fn capture(&mut self) -> std::result::Result<Vec<IconPosition>, String>;
+    fn restore(&mut self, positions: &[IconPosition]) -> std::result::Result<(), String>;
 }
 
 #[derive(Clone, Copy)]
@@ -39,6 +44,10 @@ pub enum Command {
         affect_primary_only: bool,
         never_change_resolution: bool,
     },
+    SetIconLayouts(bool),
+    SaveIconLayout,
+    SetDefaultIconResolution(Option<String>),
+    RemoveIconLayout(String),
     SetAutostart(bool),
     SetLanguage(crate::config::Language),
     SetGpu(crate::config::GpuChoice),
@@ -88,10 +97,11 @@ impl AppState {
     }
 }
 
-pub struct Worker<B: ColorBackend, R: ResolutionOps, G: GammaOps> {
+pub struct Worker<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIconOps> {
     backend: B,
     pub res: R,
     gamma: G,
+    icons: I,
     pub config: Config,
     pub displays: Vec<Display>,
     current: BTreeMap<String, ColorValues>,
@@ -112,8 +122,14 @@ pub struct Worker<B: ColorBackend, R: ResolutionOps, G: GammaOps> {
     gamma_applied: BTreeMap<String, GammaCurve>,
 }
 
-impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
-    pub fn new(mut backend: B, res: R, mut gamma: G, mut config: Config) -> Result<Self, String> {
+impl<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIconOps> Worker<B, R, G, I> {
+    pub fn new(
+        mut backend: B,
+        res: R,
+        mut gamma: G,
+        icons: I,
+        mut config: Config,
+    ) -> Result<Self, String> {
         let mut displays = backend.displays().map_err(|e| e.to_string())?;
         let mut current = BTreeMap::new();
         for display in &mut displays {
@@ -138,6 +154,7 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
             backend,
             res,
             gamma,
+            icons,
             config,
             displays,
             current,
@@ -191,6 +208,31 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
                 self.config.never_change_resolution = never_change_resolution;
                 self.reapply();
                 self.dirty = true;
+            }
+            Command::SetIconLayouts(on) => {
+                self.config.icon_layouts_enabled = on;
+                self.dirty = true;
+            }
+            Command::SaveIconLayout => self.save_icon_layout(),
+            Command::SetDefaultIconResolution(key) => {
+                let valid = match &key {
+                    Some(key) => self.config.icon_layouts.contains_key(key),
+                    None => true,
+                };
+                if valid && self.config.default_icon_resolution != key {
+                    self.config.default_icon_resolution = key;
+                    self.dirty = true;
+                }
+            }
+            Command::RemoveIconLayout(key) => {
+                let removed = self.config.icon_layouts.remove(&key).is_some();
+                let was_default = self.config.default_icon_resolution.as_deref() == Some(key.as_str());
+                if was_default {
+                    self.config.default_icon_resolution = None;
+                }
+                if removed || was_default {
+                    self.dirty = true;
+                }
             }
             Command::SetAutostart(on) => {
                 self.config.autostart = on;
@@ -349,8 +391,11 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
                         fg.exe.as_deref().unwrap_or("?")
                     ));
                     self.active_device = None;
-                    self.restore_resolutions();
+                    let restored_resolution = self.restore_resolutions();
                     self.apply_desktop();
+                    if !restored_resolution {
+                        self.restore_default_icons();
+                    }
                 }
             }
         }
@@ -358,13 +403,18 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
 
     fn apply_profile(&mut self, index: usize) {
         let profile = self.config.profiles[index].clone();
+        let mut applied_mode = None;
         if !self.config.never_change_resolution
             && let Some(mode) = profile.resolution
             && let Some(device) = self.active_device.clone().or_else(|| self.primary_device())
+            && self.change_resolution(&device, mode)
         {
-            self.change_resolution(&device, mode);
+            applied_mode = Some(mode);
         }
         self.apply_profile_colors(index);
+        if let Some(mode) = applied_mode {
+            self.restore_icons(mode);
+        }
     }
 
     fn apply_profile_colors(&mut self, index: usize) {
@@ -537,8 +587,11 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
             Some(active) if active == index => {
                 self.active = None;
                 self.active_device = None;
-                self.restore_resolutions();
+                let restored_resolution = self.restore_resolutions();
                 self.apply_desktop();
+                if !restored_resolution {
+                    self.restore_default_icons();
+                }
             }
             Some(active) if active > index => self.active = Some(active - 1),
             _ => {}
@@ -560,26 +613,110 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
             .map(|d| d.device.clone())
     }
 
-    fn change_resolution(&mut self, device: &str, mode: DisplayMode) {
+    fn change_resolution(&mut self, device: &str, mode: DisplayMode) -> bool {
         if self.saved_modes.contains_key(device) {
-            return;
+            return false;
         }
         match self.res.current(device) {
             Ok(current) => {
                 self.saved_modes.insert(device.to_string(), current);
-                if let Err(e) = self.res.apply(device, &mode) {
-                    self.warn(format!("resolução: {e}"));
+                self.remember_icons(current);
+                match self.res.apply(device, &mode) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        self.warn(format!("resolução: {e}"));
+                        false
+                    }
                 }
             }
-            Err(e) => self.warn(format!("resolução: {e}")),
+            Err(e) => {
+                self.warn(format!("resolução: {e}"));
+                false
+            }
         }
     }
 
-    fn restore_resolutions(&mut self) {
-        for (device, mode) in std::mem::take(&mut self.saved_modes) {
-            if let Err(e) = self.res.apply(&device, &mode) {
-                self.warn(format!("restaurar resolução {device}: {e}"));
+    fn restore_resolutions(&mut self) -> bool {
+        let saved = std::mem::take(&mut self.saved_modes);
+        let had_saved = !saved.is_empty();
+        for (device, mode) in saved {
+            if let Ok(current) = self.res.current(&device) {
+                self.remember_icons(current);
             }
+            match self.res.apply(&device, &mode) {
+                Ok(()) => self.restore_icons(mode),
+                Err(e) => self.warn(format!("restaurar resolução {device}: {e}")),
+            }
+        }
+        had_saved
+    }
+
+    fn resolution_key(mode: DisplayMode) -> String {
+        format!("{}x{}", mode.width, mode.height)
+    }
+
+    fn remember_icons(&mut self, mode: DisplayMode) {
+        if !self.config.icon_layouts_enabled {
+            return;
+        }
+        match self.icons.capture() {
+            Ok(positions) => self.store_icon_layout(mode, positions),
+            Err(e) => self.warn(format!("ícones: {e}")),
+        }
+    }
+
+    fn store_icon_layout(&mut self, mode: DisplayMode, positions: Vec<IconPosition>) {
+        if positions.is_empty() {
+            return;
+        }
+        let key = Self::resolution_key(mode);
+        if self.config.icon_layouts.get(&key) != Some(&positions) {
+            self.config.icon_layouts.insert(key, positions);
+            self.dirty = true;
+        }
+    }
+
+    fn save_icon_layout(&mut self) {
+        let Some(device) = self.primary_device() else {
+            return;
+        };
+        let mode = match self.res.current(&device) {
+            Ok(mode) => mode,
+            Err(e) => {
+                self.warn(format!("resolução: {e}"));
+                return;
+            }
+        };
+        match self.icons.capture() {
+            Ok(positions) => self.store_icon_layout(mode, positions),
+            Err(e) => self.warn(format!("ícones: {e}")),
+        }
+    }
+
+    fn restore_icons(&mut self, mode: DisplayMode) {
+        if !self.config.icon_layouts_enabled {
+            return;
+        }
+        let key = Self::resolution_key(mode);
+        self.restore_icon_layout(&key);
+    }
+
+    fn restore_default_icons(&mut self) {
+        if !self.config.icon_layouts_enabled {
+            return;
+        }
+        let Some(key) = self.config.default_icon_resolution.clone() else {
+            return;
+        };
+        self.restore_icon_layout(&key);
+    }
+
+    fn restore_icon_layout(&mut self, key: &str) {
+        let Some(positions) = self.config.icon_layouts.get(key).cloned() else {
+            return;
+        };
+        if let Err(e) = self.icons.restore(&positions) {
+            self.warn(format!("restaurar ícones: {e}"));
         }
     }
 
@@ -587,8 +724,11 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps> Worker<B, R, G> {
         self.active = None;
         self.active_device = None;
         self.boost = true;
-        self.restore_resolutions();
+        let restored_resolution = self.restore_resolutions();
         self.apply_desktop();
+        if !restored_resolution {
+            self.restore_default_icons();
+        }
         self.gamma.restore_all();
         self.gamma_applied.clear();
     }
@@ -759,7 +899,26 @@ mod tests {
         }
     }
 
-    type TestWorker = Worker<MockBackend, MockRes, MockGamma>;
+    #[derive(Default)]
+    struct MockIcons {
+        positions: Vec<IconPosition>,
+        captured: usize,
+        restored: Vec<Vec<IconPosition>>,
+    }
+
+    impl DesktopIconOps for MockIcons {
+        fn capture(&mut self) -> std::result::Result<Vec<IconPosition>, String> {
+            self.captured += 1;
+            Ok(self.positions.clone())
+        }
+
+        fn restore(&mut self, positions: &[IconPosition]) -> std::result::Result<(), String> {
+            self.restored.push(positions.to_vec());
+            Ok(())
+        }
+    }
+
+    type TestWorker = Worker<MockBackend, MockRes, MockGamma, MockIcons>;
 
     fn test_worker() -> TestWorker {
         test_worker_with_gamma(false)
@@ -796,7 +955,14 @@ mod tests {
             supported,
             ..Default::default()
         };
-        Worker::new(backend, MockRes::default(), gamma, config).unwrap()
+        Worker::new(
+            backend,
+            MockRes::default(),
+            gamma,
+            MockIcons::default(),
+            config,
+        )
+        .unwrap()
     }
 
     fn test_worker_with_resolution() -> TestWorker {
@@ -878,6 +1044,143 @@ mod tests {
                 refresh: 144
             })
         );
+    }
+
+    #[test]
+    fn resolution_layouts_are_stored_per_resolution() {
+        let mut w = test_worker_with_resolution();
+        let desktop = vec![IconPosition {
+            name: "This PC".into(),
+            x: 12,
+            y: 34,
+        }];
+        let game = vec![IconPosition {
+            name: "This PC".into(),
+            x: 100,
+            y: 200,
+        }];
+        w.icons.positions = desktop.clone();
+
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(w.icons.captured, 1);
+        assert!(w.icons.restored.is_empty());
+        assert_eq!(w.config.icon_layouts["1920x1080"], desktop);
+
+        w.icons.positions = game.clone();
+        w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert_eq!(w.config.icon_layouts["1280x720"], game);
+        assert_eq!(w.icons.restored, vec![desktop.clone()]);
+
+        w.icons.positions = desktop.clone();
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        assert_eq!(w.icons.restored, vec![desktop, game]);
+    }
+
+    #[test]
+    fn disabled_icon_layouts_skip_capture_and_restore() {
+        let mut w = test_worker_with_resolution();
+        w.config.icon_layouts_enabled = false;
+        w.icons.positions = vec![IconPosition {
+            name: "This PC".into(),
+            x: 0,
+            y: 0,
+        }];
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert_eq!(w.icons.captured, 0);
+        assert!(w.icons.restored.is_empty());
+        assert!(w.config.icon_layouts.is_empty());
+    }
+
+    #[test]
+    fn icon_layout_commands_update_config() {
+        let mut w = test_worker();
+        w.handle(Command::SetIconLayouts(false));
+        assert!(!w.config.icon_layouts_enabled);
+        assert!(w.take_dirty());
+        w.config.icon_layouts.insert(
+            "1920x1080".into(),
+            vec![IconPosition {
+                name: "This PC".into(),
+                x: 1,
+                y: 2,
+            }],
+        );
+        w.handle(Command::SetDefaultIconResolution(Some(
+            "1280x720".into(),
+        )));
+        assert!(w.config.default_icon_resolution.is_none());
+        w.handle(Command::SetDefaultIconResolution(Some(
+            "1920x1080".into(),
+        )));
+        assert_eq!(
+            w.config.default_icon_resolution.as_deref(),
+            Some("1920x1080")
+        );
+        w.take_dirty();
+        w.handle(Command::RemoveIconLayout("1920x1080".into()));
+        assert!(w.config.icon_layouts.is_empty());
+        assert!(w.config.default_icon_resolution.is_none());
+        assert!(w.take_dirty());
+    }
+
+    #[test]
+    fn save_icon_layout_uses_current_resolution() {
+        let mut w = test_worker_with_resolution();
+        let layout = vec![IconPosition {
+            name: "This PC".into(),
+            x: 42,
+            y: 24,
+        }];
+        w.icons.positions = layout.clone();
+        w.handle(Command::SaveIconLayout);
+        assert_eq!(w.config.icon_layouts["1920x1080"], layout);
+        assert!(w.take_dirty());
+    }
+
+    #[test]
+    fn leaving_game_restores_default_icon_layout_without_resolution_switch() {
+        let mut w = test_worker();
+        let layout = vec![IconPosition {
+            name: "This PC".into(),
+            x: 42,
+            y: 24,
+        }];
+        w.config
+            .icon_layouts
+            .insert("1920x1080".into(), layout.clone());
+        w.config.default_icon_resolution = Some("1920x1080".into());
+
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert_eq!(w.icons.restored, vec![layout]);
+    }
+
+    #[test]
+    fn profile_without_resolution_does_not_touch_icons() {
+        let mut w = test_worker();
+        w.icons.positions = vec![IconPosition {
+            name: "This PC".into(),
+            x: 0,
+            y: 0,
+        }];
+
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert_eq!(w.icons.captured, 0);
+        assert!(w.icons.restored.is_empty());
     }
 
     #[test]
@@ -1177,6 +1480,104 @@ mod tests {
                 .is_some()
         );
         assert!(debounce.deadline().is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn real_resolution_switch_restores_icons() {
+        use crate::backend::generic::GenericBackend;
+        use crate::win::desktop_icons::Win32DesktopIcons;
+        use crate::win::resolution::Win32Resolution;
+
+        struct ModeGuard {
+            device: String,
+            mode: DisplayMode,
+        }
+
+        impl Drop for ModeGuard {
+            fn drop(&mut self) {
+                let _ = Win32Resolution::apply_mode(&self.device, &self.mode);
+            }
+        }
+
+        let device = crate::backend::primary_device().expect("monitor primário");
+        let current = Win32Resolution::current_mode(&device).expect("modo atual");
+        let modes = Win32Resolution::list_modes(&device).expect("modos disponíveis");
+        let mut candidates: Vec<_> = modes
+            .into_iter()
+            .filter(|m| (m.width, m.height) != (current.width, current.height))
+            .collect();
+        candidates.sort_by_key(|m| (m.width, m.height, m.refresh));
+        let target = candidates
+            .iter()
+            .filter(|m| m.width <= current.width && m.height <= current.height)
+            .max_by_key(|m| (m.width, m.height, m.refresh))
+            .or_else(|| candidates.first())
+            .copied()
+            .expect("modo alternativo disponível");
+        let _guard = ModeGuard {
+            device: device.clone(),
+            mode: current,
+        };
+
+        let before = Win32DesktopIcons.capture().expect("capturar ícones");
+        assert!(!before.is_empty(), "desktop sem ícones para testar");
+
+        let mut config = crate::config::Config::default();
+        config.profiles.push(Profile {
+            name: "Teste".into(),
+            path: r"C:\test\test.exe".into(),
+            exe: "test".into(),
+            colors: BTreeMap::new(),
+            resolution: Some(target),
+        });
+        let mut w = Worker::new(
+            GenericBackend::new().expect("backend genérico"),
+            Win32Resolution,
+            MockGamma::default(),
+            Win32DesktopIcons,
+            config,
+        )
+        .expect("worker");
+        let focus = |path: &str, exe: &str| Foreground {
+            path: Some(path.into()),
+            exe: Some(exe.into()),
+            device: Some(device.clone()),
+        };
+
+        w.handle(Command::Foreground(focus(r"C:\test\test.exe", "test")));
+        assert_eq!(Win32Resolution::current_mode(&device).unwrap(), target);
+        std::thread::sleep(Duration::from_millis(700));
+        let game_layout = Win32DesktopIcons.capture().expect("capturar ícones do jogo");
+        w.handle(Command::Foreground(focus(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        let restored = Win32Resolution::current_mode(&device).unwrap();
+        assert_eq!(
+            restored, current,
+            "avisos durante o teste: {:?}",
+            w.warnings
+        );
+        let after = Win32DesktopIcons.capture().expect("recapturar ícones");
+        assert_eq!(before, after);
+
+        w.handle(Command::Foreground(focus(r"C:\test\test.exe", "test")));
+        assert_eq!(Win32Resolution::current_mode(&device).unwrap(), target);
+        let restored_game = Win32DesktopIcons.capture().expect("recapturar ícones do jogo");
+        assert_eq!(game_layout, restored_game);
+        w.handle(Command::Foreground(focus(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert_eq!(Win32Resolution::current_mode(&device).unwrap(), current);
+        assert!(
+            w.warnings.is_empty(),
+            "avisos durante o teste: {:?}",
+            w.warnings
+        );
+        let after = Win32DesktopIcons.capture().expect("recapturar ícones");
+        assert_eq!(before, after);
     }
 
     #[test]

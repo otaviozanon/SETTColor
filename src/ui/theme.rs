@@ -1,10 +1,27 @@
 use eframe::egui;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke};
 
-pub const DANGER: Color32 = Color32::from_rgb(248, 81, 73);
-pub const DANGER_HOVER: Color32 = Color32::from_rgb(255, 123, 114);
-pub const MUTED: Color32 = Color32::from_rgb(139, 148, 158);
+/// Brand accent, kept for the SETTColor wordmark.
 pub const GOLD: Color32 = Color32::from_rgb(212, 175, 55);
+
+// Windows 11 (WinUI) dark palette.
+pub const ACCENT: Color32 = Color32::from_rgb(96, 205, 255);
+pub const CAUTION: Color32 = Color32::from_rgb(252, 225, 0);
+pub const DANGER: Color32 = Color32::from_rgb(196, 43, 28);
+pub const DANGER_HOVER: Color32 = Color32::from_rgb(232, 76, 61);
+pub const SUCCESS: Color32 = Color32::from_rgb(15, 123, 15);
+pub const MUTED: Color32 = Color32::from_rgb(160, 160, 160);
+pub const CONTROL: Color32 = Color32::from_rgb(45, 45, 45);
+pub const CONTROL_HOVER: Color32 = Color32::from_rgb(56, 56, 56);
+pub const BORDER: Color32 = Color32::from_rgb(58, 58, 58);
+
+const PANEL: Color32 = Color32::from_rgb(32, 32, 32);
+const WINDOW: Color32 = Color32::from_rgb(44, 44, 44);
+const INPUT: Color32 = Color32::from_rgb(28, 28, 28);
+const FAINT: Color32 = Color32::from_rgb(40, 40, 40);
+const ACTIVE_FILL: Color32 = Color32::from_rgb(64, 64, 64);
+const ACTIVE_STROKE: Color32 = Color32::from_rgb(90, 90, 90);
+const HOVER_STROKE: Color32 = Color32::from_rgb(77, 77, 77);
 
 pub fn install(ctx: &egui::Context) {
     install_fonts(ctx);
@@ -12,41 +29,47 @@ pub fn install(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let mut visuals = egui::Visuals::dark();
 
-    visuals.panel_fill = Color32::from_rgb(20, 22, 27);
-    visuals.window_fill = Color32::from_rgb(26, 28, 34);
-    visuals.extreme_bg_color = Color32::from_rgb(15, 17, 21);
-    visuals.faint_bg_color = Color32::from_rgb(30, 33, 40);
-    visuals.window_stroke = Stroke::new(1.0_f32, Color32::from_rgb(42, 46, 55));
+    visuals.panel_fill = PANEL;
+    visuals.window_fill = WINDOW;
+    visuals.extreme_bg_color = INPUT;
+    visuals.faint_bg_color = FAINT;
+    visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.window_corner_radius = CornerRadius::same(8);
     visuals.menu_corner_radius = CornerRadius::same(8);
-    visuals.hyperlink_color = GOLD;
-    visuals.selection.bg_fill = GOLD;
-    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(24, 20, 8));
+    visuals.hyperlink_color = ACCENT;
+    visuals.selection.bg_fill = ACCENT;
+    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::BLACK);
 
-    visuals.widgets.noninteractive.bg_fill = visuals.panel_fill;
-    visuals.widgets.noninteractive.fg_stroke =
-        Stroke::new(1.0_f32, Color32::from_rgb(228, 231, 238));
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(42, 46, 55));
+    visuals.widgets.noninteractive.bg_fill = PANEL;
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
 
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(34, 37, 45);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(34, 37, 45);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(208, 213, 222));
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(48, 52, 62));
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
+    visuals.widgets.inactive.bg_fill = CONTROL;
+    visuals.widgets.inactive.weak_bg_fill = CONTROL;
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
 
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(43, 47, 57);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(43, 47, 57);
+    visuals.widgets.hovered.bg_fill = CONTROL_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = CONTROL_HOVER;
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(70, 76, 90));
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, HOVER_STROKE);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
     visuals.widgets.hovered.expansion = 0.0;
 
-    visuals.widgets.active.bg_fill = Color32::from_rgb(52, 57, 69);
-    visuals.widgets.active.weak_bg_fill = Color32::from_rgb(52, 57, 69);
+    visuals.widgets.active.bg_fill = ACTIVE_FILL;
+    visuals.widgets.active.weak_bg_fill = ACTIVE_FILL;
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(86, 94, 110));
-    visuals.widgets.active.corner_radius = CornerRadius::same(5);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACTIVE_STROKE);
+    visuals.widgets.active.corner_radius = CornerRadius::same(4);
     visuals.widgets.active.expansion = 0.0;
+
+    visuals.widgets.open.bg_fill = CONTROL_HOVER;
+    visuals.widgets.open.weak_bg_fill = CONTROL_HOVER;
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, HOVER_STROKE);
+    visuals.widgets.open.corner_radius = CornerRadius::same(4);
+    visuals.widgets.open.expansion = 0.0;
 
     style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(8.0, 5.0);

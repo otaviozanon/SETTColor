@@ -71,21 +71,14 @@ impl Win32Resolution {
             )
         })?;
         let wide = wide(device);
-        let mut devmode = devmode_zeroed();
-        let ok = unsafe {
-            EnumDisplaySettingsExW(
-                PCWSTR(wide.as_ptr()),
-                ENUM_CURRENT_SETTINGS,
-                &mut devmode,
-                ENUM_DISPLAY_SETTINGS_FLAGS(0),
+        // Enumerated mode carries the target refresh's full DEVMODE; editing the current
+        // mode fails with BADMODE when switching back to a larger resolution.
+        let mut devmode = mode_devmode(device, chosen).ok_or_else(|| {
+            format!(
+                "modo {}x{}@{} não enumerado",
+                chosen.width, chosen.height, chosen.refresh
             )
-        };
-        if !ok.as_bool() {
-            return Err("modo atual desconhecido".into());
-        }
-        devmode.dmPelsWidth = chosen.width;
-        devmode.dmPelsHeight = chosen.height;
-        devmode.dmDisplayFrequency = chosen.refresh;
+        })?;
         devmode.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
 
         let result = unsafe {
@@ -124,6 +117,32 @@ fn devmode_zeroed() -> DEVMODEW {
     DEVMODEW {
         dmSize: std::mem::size_of::<DEVMODEW>() as u16,
         ..Default::default()
+    }
+}
+
+fn mode_devmode(device: &str, mode: DisplayMode) -> Option<DEVMODEW> {
+    let wide = wide(device);
+    let mut index = 0u32;
+    loop {
+        let mut devmode = devmode_zeroed();
+        let ok = unsafe {
+            EnumDisplaySettingsExW(
+                PCWSTR(wide.as_ptr()),
+                ENUM_DISPLAY_SETTINGS_MODE(index),
+                &mut devmode,
+                ENUM_DISPLAY_SETTINGS_FLAGS(0),
+            )
+        };
+        if !ok.as_bool() {
+            return None;
+        }
+        if devmode.dmPelsWidth == mode.width
+            && devmode.dmPelsHeight == mode.height
+            && devmode.dmDisplayFrequency == mode.refresh
+        {
+            return Some(devmode);
+        }
+        index += 1;
     }
 }
 

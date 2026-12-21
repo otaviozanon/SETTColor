@@ -4,7 +4,7 @@ use crate::model::{ALL_PRESETS, Attr, DRIVER_ATTRS, Display, GAMMA_ATTRS, Preset
 use crate::win::resolution::Win32Resolution;
 use crate::worker::{Command, ProfileRef};
 use eframe::egui;
-use egui::{Color32, RichText};
+use egui::RichText;
 
 impl App<'_> {
     pub(super) fn detail(&mut self, ctx: &egui::Context) {
@@ -26,7 +26,7 @@ impl App<'_> {
                 return;
             }
             if !self.state.hotkey_ok {
-                ui.label(RichText::new(self.strings.hotkey_failed).color(theme::GOLD));
+                ui.label(RichText::new(self.strings.hotkey_failed).color(theme::CAUTION));
             }
             if self.state.displays.iter().any(|d| d.display.primary) {
                 egui::TopBottomPanel::bottom("primary_legend").show_inside(ui, |ui| {
@@ -134,7 +134,7 @@ impl App<'_> {
                     ui.add_space(8.0);
                     ui.separator();
                     for warning in &self.state.warnings {
-                        ui.label(RichText::new(format!("(!) {warning}")).color(theme::GOLD));
+                        ui.label(RichText::new(format!("(!) {warning}")).color(theme::CAUTION));
                     }
                 }
             });
@@ -341,7 +341,7 @@ impl App<'_> {
                     ui.label(
                         RichText::new(format!("{}%", crate::model::percent(value, &range)))
                             .small()
-                            .color(Color32::GRAY),
+                            .color(theme::MUTED),
                     );
                 },
             );

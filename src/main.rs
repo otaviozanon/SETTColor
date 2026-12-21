@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use ui::{CoreHandle, Shell, UiLink};
+use win::desktop_icons::Win32DesktopIcons;
 use win::events::{self, SystemEvent};
 use win::gamma::Win32Gamma;
 use win::message_box;
@@ -156,7 +157,8 @@ fn main() -> eframe::Result<()> {
             .name("settcolor-worker".into())
             .spawn(move || {
                 let gamma = Win32Gamma::new();
-                match Worker::new(backend, Win32Resolution, gamma, config.clone()) {
+                match Worker::new(backend, Win32Resolution, gamma, Win32DesktopIcons, config.clone())
+                {
                     Ok(worker) => run_worker(worker, cmd_rx, link, config_path),
                     Err(e) => {
                         logging::log(&format!("worker init: {e}"));
@@ -199,12 +201,12 @@ fn main() -> eframe::Result<()> {
 }
 
 fn run_worker(
-    mut worker: Worker<Box<dyn ColorBackend>, Win32Resolution, Win32Gamma>,
+    mut worker: Worker<Box<dyn ColorBackend>, Win32Resolution, Win32Gamma, Win32DesktopIcons>,
     commands: Receiver<Command>,
     link: UiLink,
     config_path: PathBuf,
 ) {
-    let save = |worker: &Worker<_, _, _>| {
+    let save = |worker: &Worker<_, _, _, _>| {
         if let Err(e) = config::save(&worker.config, &config_path) {
             logging::log(&format!("save config: {e}"));
         }
