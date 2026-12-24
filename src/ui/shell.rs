@@ -64,6 +64,7 @@ pub struct UiLink {
 
 impl UiLink {
     pub fn state(&self, state: AppState) {
+        tray::set_icon_layouts(state.config.icon_layouts.keys().cloned().collect());
         self.send(UiEvent::State(Box::new(state)));
     }
 
@@ -163,9 +164,15 @@ impl Shell {
         };
 
         let strings = i18n::resolve(i18n::resolve_language(config.language));
+        tray::set_icon_layouts(config.icon_layouts.keys().cloned().collect());
         let tray_link = link.clone();
         let on_tray = move |action| tray_link.send(UiEvent::Tray(action));
-        if let Err(e) = tray::spawn(on_tray, strings.show, strings.quit) {
+        if let Err(e) = tray::spawn(
+            on_tray,
+            strings.show,
+            strings.quit,
+            strings.tray_restore_icons,
+        ) {
             logging::log(&format!("tray: {e}"));
         }
 
@@ -245,6 +252,11 @@ impl Shell {
                         return TrayAction::Show;
                     }
                     UiEvent::Tray(TrayAction::Quit) => return TrayAction::Quit,
+                    UiEvent::Tray(TrayAction::RestoreIcons(key)) => {
+                        if let Some(core) = &self.session.core {
+                            let _ = core.tx.send(Command::RestoreIconLayout(key));
+                        }
+                    }
                 }
             }
             // Pump messages rather than block on the channel: once a window has existed,

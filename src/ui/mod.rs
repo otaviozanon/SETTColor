@@ -200,6 +200,9 @@ impl<'a> App<'a> {
                 UiEvent::State(state) => latest = Some(state),
                 UiEvent::Tray(TrayAction::Show) => self.raise_window(),
                 UiEvent::Tray(TrayAction::Quit) => self.request_quit(ctx),
+                UiEvent::Tray(TrayAction::RestoreIcons(key)) => {
+                    self.send(Command::RestoreIconLayout(key));
+                }
             }
         }
         let Some(state) = latest else { return };

@@ -3,7 +3,7 @@ use crate::model::IconPosition;
 use crate::worker::DesktopIconOps;
 use std::ffi::c_void;
 use std::time::Duration;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
 use windows::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
@@ -16,7 +16,8 @@ use windows::Win32::UI::Controls::{
     LVM_SETITEMPOSITION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetWindowThreadProcessId, SendMessageW,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetClientRect,
+    GetWindowThreadProcessId, SendMessageW,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
@@ -53,6 +54,12 @@ impl DesktopIconOps for Win32DesktopIcons {
         }
         std::thread::sleep(RESTORE_DELAY);
         let list = RemoteList::open()?;
+        let mut rect = RECT::default();
+        unsafe { GetClientRect(list.listview, &mut rect) }
+            .map_err(|e| format!("GetClientRect: {e}"))?;
+        if !layout_fits(positions, rect.right, rect.bottom) {
+            return Err("layout não corresponde à resolução atual".into());
+        }
         let count = list.count();
         unsafe {
             for index in 0..count {
@@ -73,6 +80,12 @@ impl DesktopIconOps for Win32DesktopIcons {
         }
         Ok(())
     }
+}
+
+fn layout_fits(positions: &[IconPosition], width: i32, height: i32) -> bool {
+    positions
+        .iter()
+        .all(|p| p.x >= 0 && p.y >= 0 && p.x < width && p.y < height)
 }
 
 struct ProcessHandle(HANDLE);
@@ -312,6 +325,22 @@ unsafe extern "system" fn find_workerw_defview(hwnd: HWND, lparam: LPARAM) -> BO
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_must_fit_current_desktop() {
+        let inside = IconPosition {
+            name: "A".into(),
+            x: 3700,
+            y: 900,
+        };
+        let outside = IconPosition {
+            name: "B".into(),
+            x: 3900,
+            y: 900,
+        };
+        assert!(layout_fits(std::slice::from_ref(&inside), 3840, 1132));
+        assert!(!layout_fits(&[inside, outside], 3840, 1132));
+    }
 
     #[test]
     #[ignore]

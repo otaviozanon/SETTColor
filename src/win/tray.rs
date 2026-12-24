@@ -1,6 +1,6 @@
 use super::wide;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
@@ -9,37 +9,47 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, MF_STRING, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, TPM_NONOTIFY,
+    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, MF_POPUP, MF_STRING,
+    MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, TPM_NONOTIFY,
     TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
     WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum TrayAction {
     Show,
     Quit,
+    RestoreIcons(String),
 }
 
 const WM_TRAY: u32 = WM_APP + 1;
 const ID_SHOW: usize = 1;
 const ID_QUIT: usize = 2;
+const ID_RESTORE_BASE: usize = 100;
 
 type Handler = Box<dyn Fn(TrayAction) + Send + Sync>;
 
 static HANDLER: OnceLock<Handler> = OnceLock::new();
-static LABELS: OnceLock<(Vec<u16>, Vec<u16>)> = OnceLock::new();
+static LABELS: OnceLock<(Vec<u16>, Vec<u16>, Vec<u16>)> = OnceLock::new();
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+static LAYOUTS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static MENU_LAYOUTS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+pub fn set_icon_layouts(layouts: Vec<String>) {
+    let storage = LAYOUTS.get_or_init(|| Mutex::new(Vec::new()));
+    *storage.lock().unwrap_or_else(|e| e.into_inner()) = layouts;
+}
 
 /// `handler` runs on the tray thread for every action the user picks.
 pub fn spawn(
     handler: impl Fn(TrayAction) + Send + Sync + 'static,
     show: &str,
     quit: &str,
+    restore_icons: &str,
 ) -> std::io::Result<()> {
     let _ = HANDLER.set(Box::new(handler));
-    let _ = LABELS.set((wide(show), wide(quit)));
+    let _ = LABELS.set((wide(show), wide(quit), wide(restore_icons)));
     std::thread::Builder::new()
         .name("settcolor-tray".into())
         .spawn(move || unsafe { run_loop() })
@@ -153,7 +163,8 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_COMMAND => {
-            match wparam.0 & 0xFFFF {
+            let id = wparam.0 & 0xFFFF;
+            match id {
                 ID_SHOW => {
                     crate::logging::log("tray menu show");
                     send(TrayAction::Show);
@@ -161,6 +172,17 @@ unsafe extern "system" fn wnd_proc(
                 ID_QUIT => {
                     crate::logging::log("tray menu quit");
                     send(TrayAction::Quit);
+                }
+                id if id >= ID_RESTORE_BASE => {
+                    let index = id - ID_RESTORE_BASE;
+                    let key = MENU_LAYOUTS
+                        .get()
+                        .and_then(|menu| menu.lock().ok())
+                        .and_then(|keys| keys.get(index).cloned());
+                    if let Some(key) = key {
+                        crate::logging::log(&format!("tray restore icons: {key}"));
+                        send(TrayAction::RestoreIcons(key));
+                    }
                 }
                 _ => {}
             }
@@ -178,7 +200,35 @@ unsafe fn show_menu(hwnd: HWND) {
     let labels = LABELS.get();
     let show = labels.map(|l| l.0.as_ptr()).unwrap_or_default();
     let quit = labels.map(|l| l.1.as_ptr()).unwrap_or_default();
+    let restore_icons = labels.map(|l| l.2.as_ptr()).unwrap_or_default();
     let _ = AppendMenuW(menu, MF_STRING, ID_SHOW, PCWSTR(show));
+    let layouts = LAYOUTS
+        .get()
+        .and_then(|storage| storage.lock().ok())
+        .map(|storage| storage.clone())
+        .unwrap_or_default();
+    if !layouts.is_empty()
+        && let Ok(submenu) = CreatePopupMenu()
+    {
+        for (index, key) in layouts.iter().enumerate() {
+            let label = wide(key);
+            let _ = AppendMenuW(
+                submenu,
+                MF_STRING,
+                ID_RESTORE_BASE + index,
+                PCWSTR(label.as_ptr()),
+            );
+        }
+        let _ = AppendMenuW(
+            menu,
+            MF_POPUP,
+            submenu.0 as usize,
+            PCWSTR(restore_icons),
+        );
+        if let Ok(mut storage) = MENU_LAYOUTS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+            *storage = layouts;
+        }
+    }
     let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, PCWSTR(quit));
 
     let mut point = POINT::default();

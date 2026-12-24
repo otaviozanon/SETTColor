@@ -46,6 +46,7 @@ pub enum Command {
     },
     SetIconLayouts(bool),
     SaveIconLayout,
+    RestoreIconLayout(String),
     SetDefaultIconResolution(Option<String>),
     RemoveIconLayout(String),
     SetAutostart(bool),
@@ -110,6 +111,7 @@ pub struct Worker<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIcon
     pub boost: bool,
     hotkey_ok: bool,
     saved_modes: BTreeMap<String, DisplayMode>,
+    pending_default_icons: bool,
     pub warnings: Vec<String>,
     dirty: bool,
     applied: u64,
@@ -163,6 +165,7 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIconOps> Worker<B
             boost: true,
             hotkey_ok: true,
             saved_modes: BTreeMap::new(),
+            pending_default_icons: false,
             warnings: Vec::new(),
             dirty: false,
             applied: 0,
@@ -211,9 +214,13 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIconOps> Worker<B
             }
             Command::SetIconLayouts(on) => {
                 self.config.icon_layouts_enabled = on;
+                if !on {
+                    self.pending_default_icons = false;
+                }
                 self.dirty = true;
             }
             Command::SaveIconLayout => self.save_icon_layout(),
+            Command::RestoreIconLayout(key) => self.force_restore_icon_layout(&key),
             Command::SetDefaultIconResolution(key) => {
                 let valid = match &key {
                     Some(key) => self.config.icon_layouts.contains_key(key),
@@ -370,6 +377,7 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIconOps> Worker<B
     fn on_foreground(&mut self, fg: &Foreground) {
         match match_profile(&self.config.profiles, fg) {
             Some(index) => {
+                self.pending_default_icons = false;
                 let was_boost = self.boost;
                 self.boost = true;
                 if self.active != Some(index) || !was_boost {
@@ -396,6 +404,8 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIconOps> Worker<B
                     if !restored_resolution {
                         self.restore_default_icons();
                     }
+                } else if self.pending_default_icons {
+                    self.try_restore_default_icons();
                 }
             }
         }
@@ -701,14 +711,68 @@ impl<B: ColorBackend, R: ResolutionOps, G: GammaOps, I: DesktopIconOps> Worker<B
         self.restore_icon_layout(&key);
     }
 
+    fn force_restore_icon_layout(&mut self, key: &str) {
+        if !self.config.icon_layouts.contains_key(key) {
+            self.warn(format!("layout {key} não encontrado"));
+            return;
+        }
+        let Some((width, height)) = parse_resolution_key(key) else {
+            self.warn(format!("resolução inválida: {key}"));
+            return;
+        };
+        let Some(device) = self.primary_device() else {
+            return;
+        };
+        let matches = self
+            .res
+            .current(&device)
+            .is_ok_and(|mode| Self::resolution_key(mode) == key);
+        if !matches {
+            let mode = DisplayMode {
+                width,
+                height,
+                refresh: 0,
+            };
+            if let Err(e) = self.res.apply(&device, &mode) {
+                self.warn(format!("resolução: {e}"));
+                return;
+            }
+            self.reapply();
+        }
+        self.pending_default_icons = false;
+        self.restore_icon_layout(key);
+    }
+
     fn restore_default_icons(&mut self) {
+        self.pending_default_icons = true;
+        self.try_restore_default_icons();
+    }
+
+    fn try_restore_default_icons(&mut self) {
         if !self.config.icon_layouts_enabled {
+            self.pending_default_icons = false;
             return;
         }
         let Some(key) = self.config.default_icon_resolution.clone() else {
+            self.pending_default_icons = false;
             return;
         };
+        if !self.config.icon_layouts.contains_key(&key) {
+            self.pending_default_icons = false;
+            return;
+        }
+        let Some(device) = self.primary_device() else {
+            return;
+        };
+        let current_key = match self.res.current(&device) {
+            Ok(mode) => Self::resolution_key(mode),
+            Err(_) => return,
+        };
+        if current_key != key {
+            return;
+        }
         self.restore_icon_layout(&key);
+        self.pending_default_icons = false;
     }
 
     fn restore_icon_layout(&mut self, key: &str) {
@@ -797,6 +861,11 @@ impl FocusDebounce {
 fn merge_values(mut base: ColorValues, overlay: ColorValues) -> ColorValues {
     base.extend(overlay);
     base
+}
+
+fn parse_resolution_key(key: &str) -> Option<(u32, u32)> {
+    let (width, height) = key.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -1145,6 +1214,31 @@ mod tests {
     }
 
     #[test]
+    fn force_restore_switches_resolution_and_restores_layout() {
+        let mut w = test_worker_with_resolution();
+        let layout = vec![IconPosition {
+            name: "This PC".into(),
+            x: 42,
+            y: 24,
+        }];
+        w.config
+            .icon_layouts
+            .insert("1280x720".into(), layout.clone());
+
+        w.handle(Command::RestoreIconLayout("1280x720".into()));
+
+        assert_eq!(
+            w.res.modes.get(D1).copied(),
+            Some(DisplayMode {
+                width: 1280,
+                height: 720,
+                refresh: 0,
+            })
+        );
+        assert_eq!(w.icons.restored, vec![layout]);
+    }
+
+    #[test]
     fn leaving_game_restores_default_icon_layout_without_resolution_switch() {
         let mut w = test_worker();
         let layout = vec![IconPosition {
@@ -1152,6 +1246,14 @@ mod tests {
             x: 42,
             y: 24,
         }];
+        w.res.modes.insert(
+            D1.into(),
+            DisplayMode {
+                width: 1920,
+                height: 1080,
+                refresh: 144,
+            },
+        );
         w.config
             .icon_layouts
             .insert("1920x1080".into(), layout.clone());
@@ -1163,6 +1265,51 @@ mod tests {
             "explorer",
         )));
         assert_eq!(w.icons.restored, vec![layout]);
+    }
+
+    #[test]
+    fn default_icon_restore_waits_for_default_resolution() {
+        let mut w = test_worker();
+        let layout = vec![IconPosition {
+            name: "This PC".into(),
+            x: 42,
+            y: 24,
+        }];
+        w.res.modes.insert(
+            D1.into(),
+            DisplayMode {
+                width: 1280,
+                height: 960,
+                refresh: 60,
+            },
+        );
+        w.config
+            .icon_layouts
+            .insert("1920x1080".into(), layout.clone());
+        w.config.default_icon_resolution = Some("1920x1080".into());
+
+        w.handle(Command::Foreground(fg(r"C:\games\cs2.exe", "cs2")));
+        w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert!(w.icons.restored.is_empty());
+        assert!(w.pending_default_icons);
+
+        w.res.modes.insert(
+            D1.into(),
+            DisplayMode {
+                width: 1920,
+                height: 1080,
+                refresh: 144,
+            },
+        );
+        w.handle(Command::Foreground(fg(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert_eq!(w.icons.restored, vec![layout]);
+        assert!(!w.pending_default_icons);
     }
 
     #[test]
@@ -1578,6 +1725,32 @@ mod tests {
         );
         let after = Win32DesktopIcons.capture().expect("recapturar ícones");
         assert_eq!(before, after);
+
+        let key = format!("{}x{}", current.width, current.height);
+        w.config.icon_layouts.insert(key.clone(), before.clone());
+        w.config.default_icon_resolution = Some(key);
+        w.config.profiles[0].resolution = None;
+        w.config.never_change_resolution = true;
+
+        Win32Resolution::apply_mode(&device, &target).expect("aplicar resolução do jogo");
+        std::thread::sleep(Duration::from_millis(700));
+        w.handle(Command::Foreground(focus(r"C:\test\test.exe", "test")));
+        w.handle(Command::Foreground(focus(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert!(w.pending_default_icons);
+        let wrong_res = Win32DesktopIcons.capture().expect("capturar na resolução errada");
+        Win32Resolution::apply_mode(&device, &current).expect("voltar resolução original");
+        std::thread::sleep(Duration::from_millis(700));
+        w.handle(Command::Foreground(focus(
+            r"C:\Windows\explorer.exe",
+            "explorer",
+        )));
+        assert!(!w.pending_default_icons);
+        let fixed = Win32DesktopIcons.capture().expect("recapturar após restaurar");
+        assert_eq!(before, fixed);
+        assert!(!wrong_res.is_empty());
     }
 
     #[test]

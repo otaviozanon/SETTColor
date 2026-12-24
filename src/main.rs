@@ -194,6 +194,7 @@ fn main() -> eframe::Result<()> {
         match shell.wait_in_tray() {
             TrayAction::Show => show = true,
             TrayAction::Quit => break Ok(()),
+            TrayAction::RestoreIcons(_) => {}
         }
     };
     shell.stop_worker();
